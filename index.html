@@ -2567,12 +2567,12 @@ const PVAR = {
   'strategy.closedtrades': 'rt.st.closed.length', 'strategy.opentrades': 'rt.st.lots.length', 'strategy.wintrades': 'rt.st.wins', 'strategy.losstrades': 'rt.st.losses', 'strategy.eventrades': 'rt.st.evens',
   'strategy.max_drawdown': 'rt.st.maxdd', 'strategy.max_runup': 'rt.st.maxru', 'strategy.netprofit_percent': '(rt.st.net/rt.st.cap*100)', 'strategy.account_currency': 'rt.sym.currency',
   'strategy.max_contracts_held_all': 'rt.st.maxHeld', 'strategy.avg_trade': '(rt.st.closed.length?rt.st.net/rt.st.closed.length:NaN)',
-  'ta.tr': 'B.trv(i)', 'ta.obv': '$OBV', 'ta.vwap': '$VWAP', 'ta.accdist': '$ACCD', 'ta.pvt': '$PVT', 'ta.wad': '$WAD', 'ta.iii': '((2*c[i]-h[i]-l[i])/((h[i]-l[i])*v[i]))', 'ta.wvad': '((c[i]-o[i])/(h[i]-l[i])*v[i])',
+  'ta.tr': 'B.trv(i)', 'ta.obv': '$OBV', 'ta.vwap': '$VWAP', 'ta.accdist': '$ACCD', 'ta.pvt': '$PVT', 'ta.wad': '$WAD', 'ta.nvi': '$NVI', 'ta.pvi': '$PVI', 'ta.iii': '((2*c[i]-h[i]-l[i])/((h[i]-l[i])*v[i]))', 'ta.wvad': '((c[i]-o[i])/(h[i]-l[i])*v[i])',
   'math.pi': 'Math.PI', 'math.e': 'Math.E', 'math.phi': '1.618033988749895', 'math.rphi': '0.6180339887498948',
 };
 const PSERIES = { open: 'o', high: 'h', low: 'l', close: 'c', volume: 'v', time: 't' };
 const PSRCN = new Set(['open', 'high', 'low', 'close', 'volume', 'hl2', 'hlc3', 'ohlc4', 'hlcc4']);
-const PSTATEVAR = { $OBV: '$obv', $VWAP: '$vwap', $ACCD: '$accdist', $PVT: '$pvt', $WAD: '$wad' };
+const PSTATEVAR = { $OBV: '$obv', $VWAP: '$vwap', $ACCD: '$accdist', $PVT: '$pvt', $WAD: '$wad', $NVI: '$nvi', $PVI: '$pvi' };
 const PLOTFN = new Set(['plot', 'plotshape', 'plotchar', 'plotarrow', 'plotcandle', 'plotbar', 'hline', 'fill', 'bgcolor', 'barcolor', 'alertcondition']);
 
 const V4F = {
@@ -3448,16 +3448,18 @@ pdef('ta.stoch', ['source', 'high', 'low', 'length'], (st, x, hi, lo, len) => {
 pdef('ta.bb', ['series', 'length', 'mult'], (st, x, len, mult) => { const b = taSma(tsub(st, 'm'), x, len), d = mult * taStdev(tsub(st, 'd'), x, len); return [b, b + d, b - d]; }, { st: 1 });
 pdef('ta.bbw', ['series', 'length', 'mult'], (st, x, len, mult) => { const b = taSma(tsub(st, 'm'), x, len), d = mult * taStdev(tsub(st, 'd'), x, len); return PB.div(2 * d, b) * 100; }, { st: 1 });
 pdef('ta.kc', ['series', 'length', 'mult', 'useTrueRange'], (st, x, len, mult, utr = true) => {
-  const X = PB.ctx, b = taEma(tsub(st, 'm'), x, len), r = taEma(tsub(st, 'r'), utr ? taTr(true) : X.h[X.i] - X.l[X.i], len);
+  const X = PB.ctx, b = taEma(tsub(st, 'm'), x, len), r = taEma(tsub(st, 'r'), utr ? taTr(false) : X.h[X.i] - X.l[X.i], len);
   return [b, b + r * mult, b - r * mult];
 }, { st: 1 });
 pdef('ta.kcw', ['series', 'length', 'mult', 'useTrueRange'], (st, x, len, mult, utr = true) => { const [b, u, l] = PBF['ta.kc'].fn(st, x, len, mult, utr); return PB.div(u - l, b); }, { st: 1 });
 pdef('ta.dmi', ['diLength', 'adxSmoothing'], (st, dl, as) => {
   const X = PB.ctx, i = X.i;
   const up = i ? X.h[i] - X.h[i - 1] : NaN, dn = i ? X.l[i - 1] - X.l[i] : NaN;
-  const pdm = up > dn && up > 0 ? up : 0, mdm = dn > up && dn > 0 ? dn : 0;
-  const tr = taRma(tsub(st, 't'), taTr(true), dl);
-  const plus = (100 * taRma(tsub(st, 'p'), pdm, dl)) / tr, minus = (100 * taRma(tsub(st, 'n'), mdm, dl)) / tr;
+  const pdm = up !== up ? NaN : up > dn && up > 0 ? up : 0, mdm = dn !== dn ? NaN : dn > up && dn > 0 ? dn : 0;
+  const tr = taRma(tsub(st, 't'), taTr(false), dl);
+  let plus = (100 * taRma(tsub(st, 'p'), pdm, dl)) / tr, minus = (100 * taRma(tsub(st, 'n'), mdm, dl)) / tr;
+  if (plus === plus) st.lp = plus; else if (st.lp !== undefined) plus = st.lp;
+  if (minus === minus) st.lm = minus; else if (st.lm !== undefined) minus = st.lm;
   const sum = plus + minus;
   const adx = 100 * taRma(tsub(st, 'a'), Math.abs(plus - minus) / (sum === 0 ? 1 : sum), as);
   return [plus, minus, adx];
@@ -3538,6 +3540,8 @@ PB.$vwap = (st) => { const X = PB.ctx, i = X.i; return vwapCore(st, (X.h[i] + X.
 PB.$obv = (st) => { const X = PB.ctx, i = X.i; st.s = (st.s || 0) + (i ? Math.sign(X.c[i] - X.c[i - 1]) * X.v[i] : 0); return st.s; };
 PB.$accdist = (st) => { const X = PB.ctx, i = X.i, r = X.h[i] - X.l[i]; st.s = (st.s || 0) + (r ? ((X.c[i] - X.l[i] - (X.h[i] - X.c[i])) / r) * X.v[i] : 0); return st.s; };
 PB.$pvt = (st) => { const X = PB.ctx, i = X.i; st.s = (st.s || 0) + (i ? ((X.c[i] - X.c[i - 1]) / X.c[i - 1]) * X.v[i] : 0); return st.s; };
+PB.$nvi = (st) => { const X = PB.ctx, i = X.i; if (!i || st.v === undefined) return (st.v = 1); if (X.v[i] < X.v[i - 1]) st.v += ((X.c[i] - X.c[i - 1]) / X.c[i - 1]) * st.v; return st.v; };
+PB.$pvi = (st) => { const X = PB.ctx, i = X.i; if (!i || st.v === undefined) return (st.v = 1); if (X.v[i] > X.v[i - 1]) st.v += ((X.c[i] - X.c[i - 1]) / X.c[i - 1]) * st.v; return st.v; };
 PB.$wad = (st) => { const X = PB.ctx, i = X.i; if (!i) return (st.s = 0); const pc = X.c[i - 1], ch = X.c[i] - pc; const ad = ch > 0 ? X.c[i] - Math.min(X.l[i], pc) : ch < 0 ? X.c[i] - Math.max(X.h[i], pc) : 0; return (st.s = (st.s || 0) + ad); };
 pdef('ta.mfi', ['series', 'length'], (st, x, len) => {
   const ch = x - (st.prev === undefined ? NaN : st.prev); st.prev = x;
@@ -3906,7 +3910,7 @@ function pineRun(comp, D, opts) {
   const sym = opts.sym, tfs = opts.tfs;
   const rt = {
     o, h, l, c, v, t, n, live: !!opts.live, tfms: tfs * 1000, tfs, meta: comp.meta,
-    G: { k: -1, s: {}, h: {}, v: {}, c: {} }, ops: 0, maxOps: 4e7, i: 0, nexec: n,
+    G: { k: -1, s: {}, h: {}, v: {}, c: {} }, ops: 0, maxOps: 4e7, i: 0, nexec: n, ha: !!opts.ha,
     sym: { id: sym.id, ticker: sym.ticker, tickerid: sym.tickerid, root: sym.base, mintick: sym.mintick, currency: sym.currency, base: sym.base, desc: sym.desc, dec: sym.dec },
     tf: { period: tfs >= 604800 ? (tfs / 604800 > 1 ? tfs / 604800 + 'W' : 'W') : tfs >= 86400 ? (tfs / 86400 > 1 ? tfs / 86400 + 'D' : 'D') : String(tfs / 60), mult: tfs >= 604800 ? tfs / 604800 : tfs >= 86400 ? tfs / 86400 : tfs / 60, intra: tfs < 86400, daily: tfs >= 86400 && tfs < 604800, weekly: tfs >= 604800, minutes: tfs < 86400 },
     chartBg: opts.bg || '#ffffffff', chartFg: opts.fg || '#131722ff',
@@ -4155,6 +4159,7 @@ class PineStrategy {
     this.limAdj = Math.max(0, Math.round(+P.backtest_fill_limits_assumption || 0)) * this.tick;
     this.fifo = P.close_entries_rule !== 'ANY';
     this.everyTick = !!P.calc_on_every_tick;
+    if (P.calc_on_order_fills) rt.warn('calc_on_order_fills is not used here: the script runs once per bar and orders fill on the following bars');
     this.allow = 'all'; this.maxPos = Infinity;
     this.orders = []; this.exits = []; this.lots = []; this.closed = []; this.fills = [];
     this.net = 0; this.gp = 0; this.gl = 0; this.wins = 0; this.losses = 0; this.evens = 0;
@@ -4499,6 +4504,31 @@ PVAR['strategy.openprofit_percent'] = '(rt.st.openProfit()/rt.st.cap*100)';
 PVAR['strategy.max_drawdown_percent'] = '(rt.st.maxdd/rt.st.cap*100)';
 PVAR['strategy.max_runup_percent'] = '(rt.st.maxru/rt.st.cap*100)';
 
+// ----- smaller built-ins that scripts often touch -----
+for (const k of ['box.set_text_wrap', 'box.set_text_font_family', 'box.set_text_formatting', 'label.set_text_font_family', 'label.set_text_formatting', 'table.cell_set_width', 'table.cell_set_height', 'table.cell_set_text_valign', 'table.cell_set_tooltip', 'table.cell_set_text_font_family', 'table.cell_set_text_formatting']) if (!PBF[k]) pdef(k, ['id'], () => NaN, { va: 1 });
+pdef('table.set_position', ['table_id', 'position'], (t, x) => { if (t) t.pos = x; });
+pdef('table.set_border_color', ['table_id', 'border_color'], (t, x) => { if (t) t.bc = x; });
+pdef('table.set_border_width', ['table_id', 'border_width'], (t, x) => { if (t) t.bw = x; });
+pdef('table.set_frame_color', ['table_id', 'frame_color'], (t, x) => { if (t) t.fc = x; });
+pdef('table.set_frame_width', ['table_id', 'frame_width'], (t, x) => { if (t) t.fw = x; });
+pdef('linefill.get_line1', ['id'], (f) => (f ? f.a : NaN));
+pdef('linefill.get_line2', ['id'], (f) => (f ? f.b : NaN));
+pdef('line.get_x2', ['id'], (o) => (o ? o.x2 : NaN));
+pdef('box.get_text', ['id'], (o) => (o ? o.text : ''));
+pdef('array.percentile_linear_interpolation', ['id', 'percentage'], (a, p) => { const b = a.filter((x) => typeof x === 'number' && x === x).sort((x, y) => x - y); if (!b.length) return NaN; const r = (p / 100) * (b.length - 1), lo = Math.floor(r); return b[lo] + (b[Math.min(lo + 1, b.length - 1)] - b[lo]) * (r - lo); });
+pdef('array.percentile_nearest_rank', ['id', 'percentage'], (a, p) => { const b = a.filter((x) => typeof x === 'number' && x === x).sort((x, y) => x - y); if (!b.length) return NaN; return b[Math.max(0, Math.ceil((p / 100) * b.length) - 1)]; });
+pdef('request.currency_rate', ['from', 'to', 'ignore_invalid_currency'], (f, t) => (String(f) === String(t) || /^USD[TC]?$/.test(f) && /^USD[TC]?$/.test(t) ? 1 : NaN));
+Object.assign(PVAR, {
+  'syminfo.main_tickerid': 'rt.sym.tickerid', 'syminfo.mincontract': '0', 'syminfo.country': '""', 'syminfo.industry': '""', 'syminfo.sector': '""', 'syminfo.isin': '""',
+  'syminfo.employees': 'NaN', 'syminfo.shareholders': 'NaN', 'syminfo.shares_outstanding_float': 'NaN', 'syminfo.shares_outstanding_total': 'NaN', 'syminfo.expiration_date': 'NaN',
+  'syminfo.current_contract': 'rt.sym.tickerid', 'syminfo.minmove': '1',
+  'chart.is_heikinashi': 'rt.ha', 'chart.is_standard': '!rt.ha', 'chart.is_renko': 'false', 'chart.is_kagi': 'false', 'chart.is_linebreak': 'false', 'chart.is_pnf': 'false', 'chart.is_range': 'false',
+  'session.ismarket': 'true', 'session.ispremarket': 'false', 'session.ispostmarket': 'false',
+  'session.isfirstbar': '(i===0||Math.floor(t[i]/864e5)!==Math.floor(t[i-1]/864e5))', 'session.isfirstbar_regular': '(i===0||Math.floor(t[i]/864e5)!==Math.floor(t[i-1]/864e5))',
+  'session.islastbar': '(i<n-1&&Math.floor(t[i+1]/864e5)!==Math.floor(t[i]/864e5))', 'session.islastbar_regular': '(i<n-1&&Math.floor(t[i+1]/864e5)!==Math.floor(t[i]/864e5))',
+  'barstate.islastconfirmedhistory': '(i===(rt.live?n-2:n-1))',
+});
+
 // ---- pine6.js ----
 // ===== Pine Script in the app: running scripts on the chart's bars =====
 const PINE_NEW_IND = `//@version=6
@@ -4548,7 +4578,7 @@ function pineDef(inst) {
 }
 const pineLiveBar = () => !rp.on && !curSym().csv;
 function pineRunOpts(inst) {
-  return { sym: pineSymInfo(), tfs: curTfs(), live: pineLiveBar(), inputs: inst.p.inputs || {}, props: inst.p.props || null, canFetch: FEED === 'live' && !!curSym().live, bg: pineHexOf(COL.bg), fg: pineHexOf(COL.ink) };
+  return { sym: pineSymInfo(), tfs: curTfs(), live: pineLiveBar(), inputs: inst.p.inputs || {}, props: inst.p.props || null, canFetch: FEED === 'live' && !!curSym().live, bg: pineHexOf(COL.bg), fg: pineHexOf(COL.ink), ha: state.type === 'ha' };
 }
 function pineHexOf(c) { const m = String(c || '').match(/[\d.]+/g); return m && m.length >= 3 ? PineColor.make(+m[0], +m[1], +m[2], 1) : '#ffffffff'; }
 // runs the script when the bars changed; while only the last bar moves it runs at most about once a second
