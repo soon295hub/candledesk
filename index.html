@@ -185,6 +185,34 @@ svg{display:block}
 .sh .acts button:hover{background:var(--hov);color:var(--ink)}
 .sb{flex:1 1 auto;overflow:auto;min-height:0}
 @media(max-width:1099px){#sp{position:absolute;right:46px;top:0;bottom:0;z-index:30;box-shadow:var(--shadow);background:var(--bg)}}
+.bx{padding:10px 12px 14px;display:flex;flex-direction:column;gap:8px;font-size:14px}
+.bxHd{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.bxMu{color:var(--mute);font-weight:400}
+.bxLive{font-size:11px;font-weight:700;letter-spacing:.04em;padding:2px 7px;border-radius:999px;background:var(--hov);color:var(--mute);flex:none}
+.bxLive.on{color:var(--up)}
+.bxPrice{display:flex;align-items:baseline;gap:8px;font-variant-numeric:tabular-nums}
+.bxPrice #bxPx{font-size:22px;font-weight:700}
+.bxMsg{background:var(--hov);border-radius:8px;padding:8px 10px;color:var(--ink);font-size:13px}
+.bxMsg a{color:var(--acc);font-weight:600}
+.bxSeg{display:flex;gap:4px}
+.bxSeg button{flex:1;height:30px;border-radius:7px;border:1px solid var(--line);color:var(--mute);font-weight:600;font-size:13px}
+.bxSeg button.on{color:var(--ink);border-color:var(--acc);background:var(--hov)}
+.bxCard{border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.bxK{color:var(--mute);font-size:12.5px;font-weight:600}
+.bxBig{font-size:28px;font-weight:800;letter-spacing:.02em;line-height:1.1}
+.bxBig.up,.bx .up{color:var(--up)}.bxBig.dn,.bx .dn{color:var(--dn)}
+.bxBar{height:8px;border-radius:999px;background:var(--dn);overflow:hidden}
+.bxBar i{display:block;height:100%;background:var(--up);transition:width .4s}
+.bxBar.empty{background:var(--hov)}.bxBar.empty i{background:transparent}
+.bxN{font-size:13px;line-height:1.4;color:var(--ink)}
+.bxRow{display:flex;flex-direction:column;gap:1px;padding:6px 0;border-bottom:1px solid var(--grid);font-size:13.5px;line-height:1.4}
+.bxRow b{font-weight:700}
+.bxPriv{background:var(--hov);border-color:transparent}
+.bxWalls{font-size:13.5px;line-height:1.6;font-variant-numeric:tabular-nums}
+.bxWalls span:first-child{display:inline-block;min-width:64px;font-weight:700}
+.bxLq{display:grid;grid-template-columns:44px 1fr;gap:0 8px;font-size:12.5px;padding:3px 0;border-bottom:1px solid var(--grid);font-variant-numeric:tabular-nums}
+.bxLq .bxMu{grid-column:2}
+.bxFoot{color:var(--mute);font-size:12px;line-height:1.45;margin:2px 0 0}
 @media(max-width:699px){#side{border:0}#rail{display:none}#sp{position:fixed;right:0;top:46px;bottom:56px;width:min(340px,92vw);z-index:40}}
 #mnav{display:none}
 @media(max-width:699px){#mnav{display:flex;height:56px;flex:none;border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom)}#mnav button{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:11px;font-weight:600;color:var(--mute)}#mnav button.on{color:var(--acc)}}
@@ -347,7 +375,7 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 let uidN = Date.now() % 1e7;
 const uid = () => (++uidN).toString(36) + Math.random().toString(36).slice(2, 5);
 const DAY = 86400, WEEK = 604800;
-const APP_VER = '2.0 (Pine Script)';
+const APP_VER = '2.1 (Pine Script + BTC long/short)';
 
 // ===== symbols and timeframes =====
 const SYMS = [
@@ -5803,6 +5831,7 @@ const IC = {
   upload: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 15v5h16v-5"/>',
   import: '<path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 15v5h16v-5"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+  ls: '<path d="M7 19V5M3.5 8.5 7 5l3.5 3.5"/><path d="M17 5v14M13.5 15.5 17 19l3.5-3.5"/>',
   data: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 10h16M10 10v10"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   close: '<path d="M6 6l12 12M18 6 6 18"/>',
@@ -5842,7 +5871,7 @@ function defaults() {
     set: { up: null, dn: null, grid: true, vol: true, pline: true, tz: 'local' },
     magnet: false, lockAll: false, hideDrw: false,
     strat: defaultStrat(), code: SCRIPT_EXAMPLES['Momentum oscillator'], scOv: false, scEdit: null,
-    pine: { code: PINE_NEW_IND, edit: null }, pineLib: [], bpMax: false,
+    pine: { code: PINE_NEW_IND, edit: null }, pineLib: [], bpMax: false, btcPer: '5m', btcNum: false,
     side: 'watch', sideTab: 'watch', bp: false, bpTab: 'tester',
   };
 }
@@ -6165,7 +6194,7 @@ function updClock() { const d = dz(Date.now() / 1000), c = $('#clock'); if (c) c
 
 // ===== right panel =====
 function buildSide() {
-  $('#side').innerHTML = `<div id="sp" class="closed"><div class="sh"><span id="spT"></span><div class="acts" id="spA"></div></div><div class="sb" id="spB"></div></div><div id="rail"><button data-s="watch" title="Watchlist" aria-label="Watchlist">${svg('list')}</button><button data-s="alerts" title="Alerts" aria-label="Alerts">${svg('bell')}</button><button data-s="data" title="Data window" aria-label="Data window">${svg('data')}</button></div>`;
+  $('#side').innerHTML = `<div id="sp" class="closed"><div class="sh"><span id="spT"></span><div class="acts" id="spA"></div></div><div class="sb" id="spB"></div></div><div id="rail"><button data-s="watch" title="Watchlist" aria-label="Watchlist">${svg('list')}</button><button data-s="alerts" title="Alerts" aria-label="Alerts">${svg('bell')}</button><button data-s="data" title="Data window" aria-label="Data window">${svg('data')}</button><button data-s="btc" title="BTC long / short on Binance" aria-label="BTC long / short on Binance">${svg('ls')}</button></div>`;
   $('#rail').onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) toggleSide(b.dataset.s); };
   $('#spA').onclick = (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
@@ -6177,13 +6206,14 @@ function buildSide() {
 function toggleSide(k) { state.side = state.side === k ? null : k; if (isPhone() && state.side) { state.bp = false; renderBP(); $('#tools').classList.remove('open'); } renderSide(); saveSoon(); }
 function renderSide() {
   const k = state.side;
+  if (k !== 'btc') btcClose();
   $('#sp').classList.toggle('closed', !k);
   $$('#rail [data-s]').forEach((b) => b.classList.toggle('on', b.dataset.s === k));
   updMobNav();
   if (!k) return;
-  $('#spT').textContent = k === 'watch' ? 'Watchlist' : k === 'alerts' ? 'Alerts' : 'Data window';
+  $('#spT').textContent = k === 'watch' ? 'Watchlist' : k === 'alerts' ? 'Alerts' : k === 'btc' ? 'BTC long / short' : 'Data window';
   $('#spA').innerHTML = (k === 'watch' ? `<button data-act="add" title="Add symbol" aria-label="Add symbol">${svg('plus')}</button>` : k === 'alerts' ? `<button data-act="newal" title="Create alert" aria-label="Create alert">${svg('plus')}</button>` : '') + `<button data-act="close" title="Close" aria-label="Close panel">${svg('close')}</button>`;
-  if (k === 'watch') renderWatch(); else if (k === 'alerts') renderAlerts(); else { $('#spB').innerHTML = '<div class="dw" id="dw"></div>'; updDataWindow(); }
+  if (k === 'watch') renderWatch(); else if (k === 'alerts') renderAlerts(); else if (k === 'btc') btcOpen(); else { $('#spB').innerHTML = '<div class="dw" id="dw"></div>'; updDataWindow(); }
 }
 function onSideClick(e) {
   const x = e.target.closest('[data-x]');
@@ -6244,19 +6274,19 @@ function updDataWindow() {
 
 // ===== mobile navigation =====
 function buildMobNav() {
-  $('#mnav').innerHTML = [['tools', 'pencil', 'Draw'], ['watch', 'list', 'Watchlist'], ['tester', 'tester', 'Tester'], ['pine', 'code', 'Pine'], ['alerts', 'bell', 'Alerts']].map(([k, i, l]) => `<button data-m="${k}">${svg(i)}<span>${l}</span></button>`).join('');
+  $('#mnav').innerHTML = [['tools', 'pencil', 'Draw'], ['watch', 'list', 'Watchlist'], ['tester', 'tester', 'Tester'], ['pine', 'code', 'Pine'], ['btc', 'ls', 'BTC L/S'], ['alerts', 'bell', 'Alerts']].map(([k, i, l]) => `<button data-m="${k}">${svg(i)}<span>${l}</span></button>`).join('');
   $('#mnav').onclick = (e) => {
     const b = e.target.closest('[data-m]'); if (!b) return;
     const k = b.dataset.m, tools = $('#tools');
     if (k === 'tools') { const open = !tools.classList.contains('open'); tools.classList.toggle('open', open); if (open) { state.side = null; state.bp = false; renderSide(); renderBP(); } }
-    else if (k === 'watch' || k === 'alerts') { tools.classList.remove('open'); toggleSide(k); }
+    else if (k === 'watch' || k === 'alerts' || k === 'btc') { tools.classList.remove('open'); toggleSide(k); }
     else { tools.classList.remove('open'); if (state.bp && state.bpTab === k) state.bp = false; else { state.bp = true; state.bpTab = k; state.side = null; renderSide(); } renderBP(); }
     updMobNav(); saveSoon();
   };
 }
 function updMobNav() {
   const tOpen = $('#tools').classList.contains('open');
-  for (const b of $$('#mnav [data-m]')) { const k = b.dataset.m; b.classList.toggle('on', k === 'tools' ? tOpen : k === 'watch' || k === 'alerts' ? state.side === k : !!state.bp && state.bpTab === k); }
+  for (const b of $$('#mnav [data-m]')) { const k = b.dataset.m; b.classList.toggle('on', k === 'tools' ? tOpen : k === 'watch' || k === 'alerts' || k === 'btc' ? state.side === k : !!state.bp && state.bpTab === k); }
 }
 
 // ---- ui3.js ----
@@ -6877,6 +6907,277 @@ document.addEventListener('visibilitychange', () => {
   connectChartStream(sym, state.tf);
   connectTickers(true);
 });
+
+// ---- btc.js ----
+// ===== BTC long / short panel: what traders on Binance hold in BTCUSDT perpetual =====
+// It runs only while its side panel is open, on its own connection, so the chart never waits for it.
+const BTC_REST = 'https://fapi.binance.com';
+const BTC_WS = ['wss://fstream.binance.com/market/stream?streams=', 'wss://fstream.binance.com/stream?streams=', 'wss://fstream.binance.com/public/stream?streams='];
+const BTC_STREAMS = 'btcusdt@markPrice@1s/btcusdt@kline_1m/btcusdt@forceOrder';
+const BTC_PERIODS = [['5m', '5 min'], ['15m', '15 min'], ['1h', '1 hour'], ['4h', '4 hours'], ['1d', '1 day']];
+const BTCX = { on: false, ws: null, route: 0, wsAt: 0, gotWs: 0, retry: 0, timers: [], raf: 0, paintAt: 0, openedAt: 0, el: null, ratios: {}, ratioAt: 0, err: {}, mark: null, last: NaN, kl: [], liq: [], oi: null, book: null, bookAt: 0, busy: {} };
+const btcUsd = (x) => (!(x === x) ? '—' : x >= 1e9 ? '$' + (x / 1e9).toFixed(2) + 'B' : x >= 1e6 ? '$' + (x / 1e6).toFixed(2) + 'M' : x >= 1e3 ? '$' + (x / 1e3).toFixed(1) + 'K' : '$' + x.toFixed(0));
+const btcPx = (x) => (x === x ? x.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—');
+const btcPct = (x, d) => (x === x ? x.toFixed(d === undefined ? 1 : d) + '%' : '—');
+const btcInClaude = () => !!(window.claude && window.claude.use);
+
+function btcOpen() {
+  btcSkeleton();
+  if (BTCX.on) { btcPaint(); return; }
+  BTCX.on = true; BTCX.openedAt = Date.now(); BTCX.liq = []; BTCX.err = {}; BTCX.route = 0; BTCX.retry = 0;
+  btcLoadRatios(); btcLoadSlow(); btcLoadBook(); btcLoadKlines();
+  BTCX.timers.push(setInterval(btcLoadRatios, 60000), setInterval(btcLoadSlow, 30000), setInterval(btcLoadBook, 15000), setInterval(btcTick, 1000));
+  btcConnect();
+}
+function btcClose() {
+  if (!BTCX.on) return;
+  BTCX.on = false;
+  BTCX.timers.forEach(clearInterval); BTCX.timers = [];
+  const w = BTCX.ws; BTCX.ws = null;
+  if (w) { try { w.close(); } catch (_) { /* already closed */ } }
+  if (BTCX.raf) cancelAnimationFrame(BTCX.raf);
+  BTCX.raf = 0; BTCX.el = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (BTCX.on) { btcClose(); BTCX.resume = true; } }
+  else if (BTCX.resume) { BTCX.resume = false; if (state.side === 'btc') btcOpen(); }
+});
+
+// ----- data from Binance -----
+async function btcGet(path) { return getJSON(BTC_REST + path, 9000); }
+async function btcLoadRatios() {
+  if (BTCX.busy.r) return;
+  BTCX.busy.r = 1;
+  const p = state.btcPer, q = `?symbol=BTCUSDT&period=${p}&limit=30`;
+  const names = ['globalLongShortAccountRatio', 'topLongShortPositionRatio', 'topLongShortAccountRatio'];
+  try {
+    const res = await Promise.allSettled(names.map((n) => btcGet(`/futures/data/${n}${q}`)));
+    if (!BTCX.on || p !== state.btcPer) return;
+    let ok = 0;
+    res.forEach((r, k) => { if (r.status === 'fulfilled' && Array.isArray(r.value) && r.value.length) { BTCX.ratios[names[k]] = r.value; ok++; } });
+    BTCX.err.ratio = ok ? null : (res[0].reason && res[0].reason.message) || 'no answer';
+    if (ok) BTCX.ratioAt = Date.now();
+    btcPaint();
+  } finally { BTCX.busy.r = 0; }
+}
+async function btcLoadSlow() {
+  const [a, b, c, d] = await Promise.allSettled([
+    btcGet('/fapi/v1/openInterest?symbol=BTCUSDT'),
+    btcGet('/futures/data/openInterestHist?symbol=BTCUSDT&period=5m&limit=13'),
+    btcGet('/futures/data/openInterestHist?symbol=BTCUSDT&period=1h&limit=25'),
+    BTCX.mark && Date.now() - BTCX.mark.at < 5000 ? Promise.resolve(null) : btcGet('/fapi/v1/premiumIndex?symbol=BTCUSDT'),
+  ]);
+  if (!BTCX.on) return;
+  const oi = BTCX.oi || {};
+  if (a.status === 'fulfilled' && a.value) oi.now = +a.value.openInterest;
+  if (b.status === 'fulfilled' && Array.isArray(b.value) && b.value.length) oi.h1 = +b.value[0].sumOpenInterest;
+  if (c.status === 'fulfilled' && Array.isArray(c.value) && c.value.length) oi.d1 = +c.value[0].sumOpenInterest;
+  if (oi.now === oi.now && oi.now !== undefined) BTCX.oi = oi;
+  if (d.status === 'fulfilled' && d.value) { const x = d.value; BTCX.mark = { p: +x.markPrice, i: +x.indexPrice, r: +x.lastFundingRate, T: +x.nextFundingTime, at: Date.now() }; }
+  btcPaint();
+}
+async function btcLoadBook() {
+  if (BTCX.busy.b) return;
+  BTCX.busy.b = 1;
+  try {
+    const j = await btcGet('/fapi/v1/depth?symbol=BTCUSDT&limit=500');
+    if (!BTCX.on || !j || !j.bids) return;
+    const mid = (+j.bids[0][0] + +j.asks[0][0]) / 2, step = Math.max(10, Math.round(mid * 0.0005 / 10) * 10);
+    // orders are grouped into price steps of about 0.05%, so a wall spread over nearby prices counts as one
+    const walls = (rows, down) => {
+      const m = new Map();
+      let tot = 0;
+      for (const [ps, qs] of rows) {
+        const p = +ps, q = +qs; tot += q;
+        const k = down ? Math.floor(p / step) * step : Math.ceil(p / step) * step;
+        m.set(k, (m.get(k) || 0) + q);
+      }
+      return { tot, top: [...m.entries()].sort((x, y) => y[1] - x[1]).slice(0, 3).map(([p, q]) => ({ p, q })), far: +rows[rows.length - 1][0] };
+    };
+    BTCX.book = { mid, bids: walls(j.bids, true), asks: walls(j.asks, false), step };
+    BTCX.bookAt = Date.now();
+    btcPaint();
+  } catch (_) { /* the next try comes in 15 seconds */ } finally { BTCX.busy.b = 0; }
+}
+async function btcLoadKlines() {
+  try {
+    const j = await btcGet('/fapi/v1/klines?symbol=BTCUSDT&interval=1m&limit=61');
+    if (!BTCX.on || !Array.isArray(j)) return;
+    const live = BTCX.kl.filter((k) => k.t > +j[j.length - 1][0]);
+    BTCX.kl = j.map((k) => ({ t: +k[0], v: +k[5], V: +k[9], c: +k[4] })).concat(live).slice(-61);
+    if (!(BTCX.last === BTCX.last)) BTCX.last = BTCX.kl[BTCX.kl.length - 1].c;
+    btcPaint();
+  } catch (_) { /* live candles still fill in */ }
+}
+function btcConnect() {
+  if (!BTCX.on) return;
+  let ws;
+  try { ws = new WebSocket(BTC_WS[BTCX.route % BTC_WS.length] + BTC_STREAMS); }
+  catch (_) { BTCX.err.ws = 'blocked'; btcPaint(); return; }
+  BTCX.ws = ws; BTCX.wsAt = Date.now(); BTCX.gotWs = 0;
+  ws.onmessage = (ev) => {
+    if (ws !== BTCX.ws) return;
+    let m;
+    try { m = JSON.parse(ev.data); } catch (_) { return; }
+    btcMsg(m && m.data ? m.data : m);
+  };
+  ws.onclose = () => {
+    if (ws !== BTCX.ws || !BTCX.on) return;
+    BTCX.ws = null; BTCX.retry = Math.min(BTCX.retry + 1, 6);
+    setTimeout(() => { if (BTCX.on && !BTCX.ws) btcConnect(); }, 800 * BTCX.retry);
+  };
+  ws.onerror = () => { try { ws.close(); } catch (_) { /* closing */ } };
+}
+function btcMsg(d) {
+  if (!d || !d.e) return;
+  BTCX.gotWs = Date.now(); BTCX.retry = 0; BTCX.err.ws = null;
+  if (d.e === 'markPriceUpdate') BTCX.mark = { p: +d.p, i: +d.i, r: +d.r, T: +d.T, at: Date.now() };
+  else if (d.e === 'kline' && d.k) {
+    const k = d.k, x = { t: +k.t, v: +k.v, V: +k.V, c: +k.c }, kl = BTCX.kl, n = kl.length;
+    if (n && kl[n - 1].t === x.t) kl[n - 1] = x; else if (!n || x.t > kl[n - 1].t) { kl.push(x); if (kl.length > 61) kl.shift(); }
+    BTCX.last = x.c;
+  } else if (d.e === 'forceOrder' && d.o) {
+    const o = d.o, q = +o.z || +o.q, p = +o.ap || +o.p;
+    // a liquidation that sells closes a long position; one that buys closes a short
+    BTCX.liq.unshift({ t: +o.T || +d.E, long: o.S === 'SELL', q, p, usd: q * p });
+    if (BTCX.liq.length > 300) BTCX.liq.length = 300;
+  }
+  btcPaintSoon();
+}
+function btcTick() {
+  if (!BTCX.on) return;
+  const now = Date.now();
+  if (BTCX.ws && !BTCX.gotWs && now - BTCX.wsAt > 7000) { BTCX.route++; const w = BTCX.ws; BTCX.ws = null; try { w.close(); } catch (_) { /* closing */ } btcConnect(); }
+  else if (BTCX.ws && BTCX.gotWs && now - BTCX.gotWs > 20000) { const w = BTCX.ws; BTCX.ws = null; try { w.close(); } catch (_) { /* closing */ } btcConnect(); }
+  btcPaintSoon();
+}
+
+// ----- the panel -----
+function btcSkeleton() {
+  const per = BTC_PERIODS.map(([k, l]) => `<button data-bp="${k}" class="${k === state.btcPer ? 'on' : ''}" title="Long/short split for ${l}">${k}</button>`).join('');
+  $('#spB').innerHTML = `<div class="bx" id="bxRoot">
+    <div class="bxHd"><div><b>BTCUSDT</b> perpetual <span class="bxMu">· Binance</span></div><span class="bxLive" id="bxLive">CONNECTING</span></div>
+    <div class="bxPrice"><span id="bxPx">—</span><span class="bxMu" id="bxMark"></span></div>
+    <div id="bxMsg" class="bxMsg" hidden></div>
+    <div class="bxSeg" id="bxSeg">${per}</div>
+    <div class="bxCard"><div class="bxK">Most traders · by number of accounts</div><div class="bxBig" id="bxMaj">—</div><div class="bxBar"><i id="bxMajBar"></i></div><div class="bxN" id="bxMajN"></div></div>
+    <div class="bxCard"><div class="bxK">Big traders' money · top 20% by balance</div><div class="bxBig" id="bxTop">—</div><div class="bxBar"><i id="bxTopBar"></i></div><div class="bxN" id="bxTopN"></div></div>
+    <div class="bxRow"><span class="bxK">Funding</span><span id="bxFund">—</span></div>
+    <div class="bxRow"><span class="bxK">Right now</span><span id="bxTake">—</span></div>
+    <div class="bxRow"><span class="bxK">Liquidations</span><span id="bxLiq">—</span></div>
+    <div class="bxRow"><span class="bxK">Open positions</span><span id="bxOi">—</span></div>
+    <div class="bxCard bxPriv"><div class="bxK">Leverage they use</div><div class="bxN">Binance keeps every trader's leverage private, so no app can show the real number.</div></div>
+    <div class="bxCard bxPriv"><div class="bxK">Their take-profit and stop-loss</div><div class="bxN">Also private. The nearest real data is where the biggest orders wait in Binance's order book:</div><div id="bxWalls" class="bxWalls">—</div></div>
+    <div id="bxMore"></div>
+    <label class="chk" style="margin:4px 0 0"><input type="checkbox" id="bxNum" ${state.btcNum ? 'checked' : ''}> Show the numbers</label>
+    <p class="bxFoot" id="bxFoot">Binance updates the long/short split every 5 minutes. Price, funding and liquidations are live.</p>
+  </div>`;
+  const root = $('#bxRoot');
+  BTCX.el = { root };
+  for (const id of ['bxLive', 'bxPx', 'bxMark', 'bxMsg', 'bxMaj', 'bxMajBar', 'bxMajN', 'bxTop', 'bxTopBar', 'bxTopN', 'bxFund', 'bxTake', 'bxLiq', 'bxOi', 'bxWalls', 'bxMore', 'bxFoot']) BTCX.el[id] = $('#' + id, root);
+  $('#bxSeg', root).onclick = (e) => {
+    const b = e.target.closest('[data-bp]'); if (!b || b.dataset.bp === state.btcPer) return;
+    state.btcPer = b.dataset.bp; BTCX.ratios = {}; saveSoon();
+    for (const x of $$('#bxSeg [data-bp]', root)) x.classList.toggle('on', x.dataset.bp === state.btcPer);
+    btcPaint(); btcLoadRatios();
+  };
+  $('#bxNum', root).onchange = (e) => { state.btcNum = e.target.checked; saveSoon(); btcPaint(); };
+}
+function btcPaintSoon() {
+  if (BTCX.raf || !BTCX.on) return;
+  const wait = Math.max(0, 250 - (performance.now() - BTCX.paintAt));
+  BTCX.raf = requestAnimationFrame(() => { setTimeout(() => { BTCX.raf = 0; btcPaint(); }, wait); });
+}
+// which side holds the majority, in plain words
+function btcSide(longFrac) {
+  const lp = longFrac * 100;
+  if (!(lp === lp)) return { word: '—', cls: '', note: '' };
+  if (lp >= 47.5 && lp <= 52.5) return { word: 'EVEN', cls: '', note: 'Longs and shorts are almost equal' };
+  const long = lp > 50, d = Math.abs(lp - 50);
+  return { word: long ? 'LONG' : 'SHORT', cls: long ? 'up' : 'dn', note: (d >= 15 ? 'Strong majority ' : d >= 7 ? 'Clear majority ' : 'Small majority ') + (long ? 'long' : 'short') };
+}
+function btcTrend(arr) {
+  if (!arr || arr.length < 2) return '';
+  const back = state.btcPer === '5m' ? Math.min(12, arr.length - 1) : 1, a = +arr[arr.length - 1 - back].longAccount, b = +arr[arr.length - 1].longAccount, d = (b - a) * 100;
+  const span = state.btcPer === '5m' ? 'in the last hour' : 'vs the previous ' + BTC_PERIODS.find((x) => x[0] === state.btcPer)[1];
+  if (Math.abs(d) < 0.5) return `no real change ${span}`;
+  return `${d > 0 ? 'longs growing' : 'shorts growing'} ${span}`;
+}
+function btcPaint() {
+  BTCX.paintAt = performance.now();
+  const E = BTCX.el;
+  if (!E || !E.root.isConnected) return;
+  const num = state.btcNum, now = Date.now(), R = BTCX.ratios;
+  // connection badge and price
+  const live = BTCX.gotWs && now - BTCX.gotWs < 5000;
+  E.bxLive.textContent = live ? 'LIVE' : BTCX.ratioAt ? 'UPDATING' : 'CONNECTING';
+  E.bxLive.className = 'bxLive' + (live ? ' on' : '');
+  E.bxPx.textContent = btcPx(BTCX.last === BTCX.last ? BTCX.last : BTCX.mark ? BTCX.mark.p : NaN);
+  E.bxMark.textContent = BTCX.mark ? 'mark ' + btcPx(BTCX.mark.p) : '';
+  // problems reaching Binance
+  const failed = BTCX.err.ratio && !BTCX.ratioAt;
+  if (failed || BTCX.err.ws === 'blocked') {
+    E.bxMsg.hidden = false;
+    E.bxMsg.innerHTML = btcInClaude() ? `Live Binance data can't load inside Claude. <a href="${LIVE_URL}" target="_blank" rel="noopener">Open the live app</a> to see it.` : `Binance did not answer (${esc(String(BTCX.err.ratio || 'connection'))}). Trying again every minute.`;
+  } else E.bxMsg.hidden = true;
+  // the two majorities
+  const G = R.globalLongShortAccountRatio, P = R.topLongShortPositionRatio, A = R.topLongShortAccountRatio;
+  const paintSide = (arr, big, bar, note, extra) => {
+    if (!arr || !arr.length) { big.textContent = BTCX.err.ratio ? '—' : 'Loading…'; big.className = 'bxBig'; bar.style.width = '50%'; bar.parentNode.classList.add('empty'); note.textContent = ''; return; }
+    const x = arr[arr.length - 1], lf = +x.longAccount, s = btcSide(lf);
+    big.textContent = s.word; big.className = 'bxBig ' + s.cls;
+    bar.style.width = (lf * 100).toFixed(1) + '%'; bar.parentNode.classList.remove('empty');
+    const tr = btcTrend(arr), when = dz(+x.timestamp / 1000);
+    note.textContent = [s.note, tr].filter(Boolean).join(' · ') + (num ? ` · long ${btcPct(lf * 100)} / short ${btcPct(+x.shortAccount * 100)} · ratio ${(+x.longShortRatio).toFixed(2)}${extra ? ' · ' + extra : ''} · at ${p2(when.getUTCHours())}:${p2(when.getUTCMinutes())}` : '');
+  };
+  paintSide(G, E.bxMaj, E.bxMajBar, E.bxMajN, '');
+  const accTop = A && A.length ? `top traders by accounts: long ${btcPct(+A[A.length - 1].longAccount * 100)}` : '';
+  paintSide(P, E.bxTop, E.bxTopBar, E.bxTopN, accTop);
+  // funding: who pays whom tells which side is crowded
+  const M = BTCX.mark;
+  if (M && M.r === M.r) {
+    const left = Math.max(0, M.T - now), hh = Math.floor(left / 3600000), mm = Math.floor(left / 60000) % 60, ss = Math.floor(left / 1000) % 60;
+    const who = M.r > 0 ? 'longs pay shorts' : M.r < 0 ? 'shorts pay longs' : 'nobody pays';
+    E.bxFund.innerHTML = `<b class="${M.r > 0 ? 'up' : M.r < 0 ? 'dn' : ''}">${who}</b>${num ? ` · ${(M.r * 100).toFixed(4)}%` : ''} · next in ${p2(hh)}:${p2(mm)}:${p2(ss)}`;
+  } else E.bxFund.textContent = '—';
+  // who is hitting the market now: taker buy and sell volume from the live 1-minute candles
+  const kl = BTCX.kl, win = (m) => { let v = 0, V = 0; for (let j = Math.max(0, kl.length - m); j < kl.length; j++) { v += kl[j].v; V += kl[j].V; } return v > 0 ? V / v : NaN; };
+  const b5 = win(5);
+  if (b5 === b5) {
+    const word = b5 > 0.53 ? '<b class="up">buyers stronger</b>' : b5 < 0.47 ? '<b class="dn">sellers stronger</b>' : '<b>buyers and sellers even</b>';
+    E.bxTake.innerHTML = word + ' · last 5 min' + (num ? ` · buy ${btcPct(b5 * 100, 0)} (1 min ${btcPct(win(1) * 100, 0)}, 1 hour ${btcPct(win(60) * 100, 0)})` : '');
+  } else E.bxTake.textContent = '—';
+  // liquidations seen since the panel opened
+  const hour = now - 3600000;
+  let lu = 0, su = 0;
+  for (const x of BTCX.liq) { if (x.t < hour) break; if (x.long) lu += x.usd; else su += x.usd; }
+  const mins = Math.max(1, Math.round((now - BTCX.openedAt) / 60000)), span = mins >= 60 ? 'last hour' : `last ${mins} min`;
+  if (!lu && !su) E.bxLiq.textContent = BTCX.gotWs ? `none yet · ${span}` : '—';
+  else {
+    const word = lu > su * 1.2 ? '<b class="dn">more longs wiped out</b>' : su > lu * 1.2 ? '<b class="up">more shorts wiped out</b>' : '<b>both sides about equal</b>';
+    E.bxLiq.innerHTML = word + ` · ${span}` + (num ? ` · longs ${btcUsd(lu)}, shorts ${btcUsd(su)}` : '');
+  }
+  // open interest: are positions being opened or closed
+  const O = BTCX.oi;
+  if (O && O.now === O.now) {
+    const c1 = O.h1 ? (O.now / O.h1 - 1) * 100 : NaN, c24 = O.d1 ? (O.now / O.d1 - 1) * 100 : NaN, px = M ? M.p : BTCX.last;
+    const word = !(c1 === c1) ? '' : c1 > 0.3 ? '<b>new positions opening</b>' : c1 < -0.3 ? '<b>positions closing</b>' : '<b>steady</b>';
+    E.bxOi.innerHTML = (word ? word + ' · last hour' : '') + (num ? `${word ? ' · ' : ''}${Math.round(O.now).toLocaleString('en-US')} BTC (${btcUsd(O.now * px)}) · 1h ${c1 === c1 ? (c1 >= 0 ? '+' : '') + c1.toFixed(2) + '%' : '—'} · 24h ${c24 === c24 ? (c24 >= 0 ? '+' : '') + c24.toFixed(2) + '%' : '—'}` : '');
+  } else E.bxOi.textContent = '—';
+  // order book walls
+  const B = BTCX.book;
+  if (B) {
+    const row = (w, cls, lbl) => `<div><span class="${cls}">${lbl}</span> ${btcPx(w.p)} <span class="bxMu">${w.q.toFixed(1)} BTC${num ? ' · ' + btcUsd(w.q * w.p) : ''}</span></div>`;
+    const asks = B.asks.top.slice(0, num ? 3 : 1).sort((x, y) => y.p - x.p), bids = B.bids.top.slice(0, num ? 3 : 1).sort((x, y) => y.p - x.p);
+    E.bxWalls.innerHTML = asks.map((w) => row(w, 'dn', 'Sell wall')).join('') + bids.map((w) => row(w, 'up', 'Buy wall')).join('') +
+      `<div class="bxMu" style="margin-top:4px">Book from ${btcPx(B.bids.far)} to ${btcPx(B.asks.far)}${num ? ` · buy orders ${B.bids.tot.toFixed(0)} BTC, sell orders ${B.asks.tot.toFixed(0)} BTC` : ''}</div>`;
+  }
+  // recent liquidations list, only with numbers on
+  if (num && BTCX.liq.length) {
+    E.bxMore.innerHTML = '<div class="bxK" style="margin:10px 0 4px">Latest liquidations</div>' + BTCX.liq.slice(0, 8).map((x) => { const d = dz(x.t / 1000); return `<div class="bxLq"><span class="${x.long ? 'dn' : 'up'}">${x.long ? 'Long' : 'Short'}</span><span>${x.q.toFixed(3)} BTC @ ${btcPx(x.p)}</span><span class="bxMu">${btcUsd(x.usd)} · ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}:${p2(d.getUTCSeconds())}</span></div>`; }).join('');
+  } else E.bxMore.innerHTML = '';
+  E.bxFoot.textContent = `Binance updates the long/short split every 5 minutes${BTCX.ratioAt ? ` (checked ${Math.max(0, Math.round((now - BTCX.ratioAt) / 1000))} s ago)` : ''}. Price, funding and liquidations are live. Liquidations: Binance sends the largest one each second.`;
+}
 
 // ---- ui4.js ----
 // ===== bottom panel: strategy tester and script editor =====
