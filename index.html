@@ -2889,13 +2889,15 @@ function dataDialog() {
 // ---- live.js ----
 // ===== live Binance data (REST for history, WebSocket streams for every trade) =====
 const BN = {
-  fut: { rest: 'https://fapi.binance.com', klines: '/fapi/v1/klines', lim: 1500, ws: 'wss://fstream.binance.com/stream?streams=' },
-  spot: { rest: 'https://api.binance.com', klines: '/api/v3/klines', lim: 1000, ws: 'wss://stream.binance.com:9443/stream?streams=' },
+  // USD-M futures routes streams by path: klines, trades and tickers are on /market.
+  fut: { rest: 'https://fapi.binance.com', klines: '/fapi/v1/klines', lim: 1500, ws: ['wss://fstream.binance.com/market/stream?streams=', 'wss://fstream.binance.com/public/stream?streams=', 'wss://fstream.binance.com/stream?streams='] },
+  spot: { rest: 'https://api.binance.com', klines: '/api/v3/klines', lim: 1000, ws: ['wss://stream.binance.com:9443/stream?streams=', 'wss://data-stream.binance.vision/stream?streams='] },
 };
 let FEED = 'demo'; // becomes 'live' when Binance answers
 const LIVE_URL = 'https://soon295hub.github.io/candledesk/';
 const LIVE_WATCH = ['SOLUSDT.P', 'BTCUSDT.P', 'ETHUSDT.P', 'BNBUSDT.P', 'XRPUSDT.P', 'DOGEUSDT.P', 'SUIUSDT.P', 'ADAUSDT.P', 'LINKUSDT.P', 'AVAXUSDT.P', 'SOLUSDT', 'BTCUSDT'];
-const LV = { chart: null, ckey: '', retry: 0, loadTok: 0, lat: null, added: 0, older: false, noOlder: {}, spotList: null, up: false };
+const LV = { chart: null, ckey: '', retry: 0, loadTok: 0, lat: null, added: 0, older: false, noOlder: {}, spotList: null, up: false, route: { fut: 0, spot: 0 }, lastMsg: 0, openAt: 0, got: false, lastPoll: 0, polled: 0, polling: false, drawAt: 0 };
+const wsUrl = (m) => BN[m].ws[LV.route[m] % BN[m].ws.length];
 const bnId = (m, s) => (m === 'fut' ? s + '.P' : s);
 const parseId = (id) => (id.endsWith('.P') ? { m: 'fut', s: id.slice(0, -2) } : { m: 'spot', s: id });
 function decOf(str, p) { const t = String(str).replace(/0+$/, ''), i = t.indexOf('.'); return clamp(Math.max(i < 0 ? 0 : t.length - i - 1, decFor(p)), 0, 8); }
@@ -3007,11 +3009,12 @@ function connectChartStream(sym, tf) {
   const s = sym.live.s.toLowerCase(), key = sym.s + '|' + tf;
   LV.ckey = key;
   let ws;
-  try { ws = new WebSocket(BN[sym.live.m].ws + `${s}@kline_${BN_IV[tf]}/${s}@aggTrade`); } catch (_) { return; }
-  LV.chart = ws;
+  try { ws = new WebSocket(wsUrl(sym.live.m) + `${s}@kline_${BN_IV[tf]}/${s}@aggTrade`); } catch (_) { return; }
+  LV.chart = ws; LV.openAt = Date.now(); LV.got = false;
   ws.onopen = () => { if (LV.retry) gapFill(sym, tf); LV.retry = 0; LV.up = true; liveDirty(); };
   ws.onmessage = (ev) => {
     if (LV.ckey !== key) return;
+    LV.lastMsg = Date.now(); LV.got = true;
     let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
     const d = msg.data || msg;
     if (d.e === 'aggTrade') onTrade(sym, d); else if (d.e === 'kline') onKline(sym, d);
@@ -3051,29 +3054,34 @@ function onKline(sym, d) {
 let lvRaf = 0;
 function liveDirty() {
   if (lvRaf) return;
-  lvRaf = requestAnimationFrame(() => {
-    lvRaf = 0;
-    updLiveBadge();
-    if (rp.on || !curSym().live) return;
-    if (LV.added) { if (CH.off < -1.5) CH.off -= LV.added; LV.added = 0; }
-    CH.D = B; CH.ver++; CH.HA = null;
-    clampView(); drawBase(); drawTop(); updLegend();
-  });
+  const wait = Math.max(0, LV.drawAt + 90 - performance.now());
+  lvRaf = 1;
+  setTimeout(() => requestAnimationFrame(liveFrame), wait);
+}
+function liveFrame() {
+  lvRaf = 0; LV.drawAt = performance.now();
+  updLiveBadge();
+  if (rp.on || !curSym().live) return;
+  if (LV.added) { if (CH.off < -1.5) CH.off -= LV.added; LV.added = 0; }
+  CH.D = B; CH.ver++; CH.HA = null;
+  clampView(); drawBase(); drawTop(); updLegend();
 }
 function updLiveBadge() {
   const el = $('#lgLive');
   if (!el) return;
-  const ok = LV.up;
-  el.textContent = ok ? 'LIVE' : 'RECONNECTING';
-  el.style.background = ok ? 'var(--up)' : 'var(--dn)';
+  const now = Date.now(), streaming = LV.up && now - LV.lastMsg < 5000, polled = now - LV.polled < 6000;
+  el.textContent = streaming ? 'LIVE' : polled ? 'LIVE (REST)' : 'CONNECTING';
+  el.style.background = streaming ? 'var(--up)' : polled ? 'var(--acc)' : 'var(--dn)';
+  el.title = streaming ? 'Every trade streams from Binance' : polled ? 'The stream is quiet, so candles refresh from Binance every 2 seconds' : 'Waiting for Binance';
   const lat = $('#lgLat');
-  if (lat) lat.textContent = ok && LV.lat !== null && LV.lat >= 0 && LV.lat < 10000 ? LV.lat + ' ms' : '';
+  if (lat) lat.textContent = streaming && LV.lat !== null && LV.lat >= 0 && LV.lat < 10000 ? LV.lat + ' ms' : '';
 }
 
 // ----- watchlist prices -----
-const TK = { fut: null, spot: null, keys: { fut: '', spot: '' }, t: 0 };
-function connectTickers() {
+const TK = { fut: null, spot: null, keys: { fut: '', spot: '' }, t: 0, open: { fut: 0, spot: 0 }, last: { fut: 0, spot: 0 } };
+function connectTickers(force) {
   if (FEED !== 'live') return;
+  if (force) for (const m of ['fut', 'spot']) TK.keys[m] = '';
   const ids = new Set(state.watch.concat(state.sym));
   for (const m of ['fut', 'spot']) {
     const list = [...ids].map(parseId).filter((x) => x.m === m && symOf(bnId(x.m, x.s)) && symOf(bnId(x.m, x.s)).live).map((x) => x.s.toLowerCase() + '@miniTicker');
@@ -3083,9 +3091,10 @@ function connectTickers() {
     TK.keys[m] = key;
     if (!list.length) continue;
     const open = (retry) => {
-      let ws; try { ws = new WebSocket(BN[m].ws + key); } catch (_) { return; }
-      TK[m] = ws;
+      let ws; try { ws = new WebSocket(wsUrl(m) + key); } catch (_) { return; }
+      TK[m] = ws; TK.open[m] = Date.now(); TK.last[m] = 0;
       ws.onmessage = (ev) => {
+        TK.last[m] = Date.now();
         let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
         const d = msg.data || msg, mm = d && d.e === '24hrMiniTicker' ? mk[bnId(m, d.s)] : null;
         if (!mm) return;
@@ -3120,6 +3129,49 @@ async function downloadApp() {
   if (!html || !DL) { toast('Download is not available here', 'Use the CandleDesk.html file instead.'); return; }
   DL.save({ filename: 'CandleDesk.html', data: html }).then(() => toast('App file saved', 'Open it with Chrome or Safari for live Binance prices.'), (er) => { if (!er || er.code !== 'declined') toast('Download is not available here', 'Use the CandleDesk.html file instead.'); });
 }
+
+// ----- keeping the feed alive -----
+// Runs every second. A stream that never sends anything moves to the next Binance address;
+// while the stream is quiet, candles refresh over REST every 2 seconds so the chart never sticks.
+async function pollKlines(sym) {
+  if (LV.polling || Date.now() - LV.lastPoll < 2000) return;
+  LV.polling = true; LV.lastPoll = Date.now();
+  const tf = state.tf;
+  try {
+    const bars = toBars(await getJSON(klineUrl(sym.live.m, sym.live.s, BN_IV[tf], 0, 3), 5000));
+    if (sym.s !== state.sym || tf !== state.tf || !B.length || !bars.length) return;
+    for (const b of bars) {
+      const L = B[B.length - 1];
+      if (b.t > L.t) { B.push(b); LV.added++; }
+      else for (let j = B.length - 1; j >= 0 && B[j].t >= b.t; j--) if (B[j].t === b.t) { B[j] = b; break; }
+    }
+    const m = mk[sym.s], c = bars[bars.length - 1].c;
+    m.prev = m.last; m.last = c;
+    LV.polled = Date.now();
+    liveDirty(); checkAlerts();
+  } catch (_) { /* next try in 2 seconds */ }
+  finally { LV.polling = false; }
+}
+function liveWatch() {
+  if (FEED !== 'live') return;
+  const sym = curSym(), now = Date.now();
+  if (sym.live && B.length && !rp.on) {
+    const m = sym.live.m, quiet = now - LV.lastMsg;
+    if (LV.chart && !LV.got && now - LV.openAt > 6000) { LV.route[m]++; connectChartStream(sym, state.tf); }
+    else if (LV.chart && LV.got && now - LV.lastMsg > 30000) connectChartStream(sym, state.tf);
+    if (quiet > 3500 || !LV.chart) pollKlines(sym);
+  }
+  for (const m of ['fut', 'spot']) if (TK[m] && !TK.last[m] && now - TK.open[m] > 8000) { LV.route[m]++; connectTickers(true); break; }
+  updLiveBadge();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || FEED !== 'live') return;
+  const sym = curSym();
+  if (!sym.live || Date.now() - LV.lastMsg < 3000) return;
+  gapFill(sym, state.tf);
+  connectChartStream(sym, state.tf);
+  connectTickers(true);
+});
 
 // ---- ui4.js ----
 // ===== bottom panel: strategy tester and script editor =====
@@ -3331,6 +3383,7 @@ function refreshAfterData() {
 let tickN = 0;
 function liveTick() {
   tickN++;
+  liveWatch();
   const sym = curSym();
   const wasVis = CH.D.length ? xOf(CH.D.length - 1) <= plotW() + CH.s : true;
   const ev = marketTick(state.sym);
