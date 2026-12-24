@@ -62,6 +62,7 @@ svg{display:block}
   <button class="b" id="indB" title="Indicators"><b style="font-style:italic;font-family:Georgia,serif;font-size:17px">ƒx</b><span class="lbl">Indicators</span></button>
   <button class="b" id="alertB" title="Create alert" data-i="bell"></button>
   <button class="b" id="replayB" title="Bar replay" data-i="replay"></button>
+  <button class="b" id="layB" title="Layout" aria-label="Layout"></button>
   <div class="sep s2"></div>
   <button class="b" id="undoB" title="Undo (Ctrl+Z)" data-i="undo"></button>
   <button class="b" id="redoB" title="Redo (Ctrl+Y)" data-i="redo"></button>
@@ -86,13 +87,27 @@ svg{display:block}
 #center{flex:1 1 auto;display:flex;flex-direction:column;min-width:0;min-height:0}
 #chartWrap{position:relative;flex:1 1 auto;min-height:120px;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
 #chartWrap canvas{position:absolute;left:0;top:0}
+#lay{position:relative;flex:1 1 auto;min-height:120px;min-width:0;display:flex;flex-direction:column}
+#lay.multi{background:var(--line)}
+#lay.multi #chartWrap{position:absolute;min-height:0;flex:none}
+.layF{position:absolute;border:0;display:block;background:var(--bg)}
+.layG{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-bottom:4px}
+.layT{height:54px;border-radius:12px;background:var(--hov);display:grid;place-items:center;color:var(--ink)}
+.layT .ic{width:26px;height:26px}
+.layT.on{outline:2px solid var(--acc);color:var(--acc)}
+#laySyncB{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+#laySyncB .ic{width:16px;height:16px}
+#laySyncM{padding:2px 2px 0}
+.child #brand,.child #alertB,.child #replayB,.child #top .sep.s2,.child #undoB,.child #redoB,.child #installB,.child #dataB,.child #snapB,.child #fullB,.child claude-share,.child #layB,.child #tools,.child #side,.child #mnav,.child #bbar,.child #bp{display:none!important}
+.child #top{height:36px;padding:0 2px}
+.child #top .b{height:30px}
 #cvTop{cursor:crosshair}
 @media(max-width:699px){#tools{position:absolute;left:0;top:0;bottom:0;z-index:30;box-shadow:var(--shadow);transform:translateX(-110%);transition:transform .18s}#tools.open{transform:none}}
 </style>
 <div id="main">
   <nav id="tools" aria-label="Drawing tools"></nav>
   <div id="center">
-    <div id="chartWrap">
+    <div id="lay"><div id="chartWrap">
       <canvas id="cvBase"></canvas>
       <canvas id="cvTop"></canvas>
       <div id="legends"></div>
@@ -101,7 +116,7 @@ svg{display:block}
       <div id="replayBar" class="hide"></div>
       <div id="hint" class="hide"></div>
       <div id="offline" class="hide" role="status"></div>
-    </div>
+    </div></div>
     <div id="bbar"></div>
     <section id="bp" class="closed"></section>
   </div>
@@ -375,7 +390,10 @@ const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&
 let uidN = Date.now() % 1e7;
 const uid = () => (++uidN).toString(36) + Math.random().toString(36).slice(2, 5);
 const DAY = 86400, WEEK = 604800;
-const APP_VER = '2.1 (Pine Script + BTC long/short)';
+// a chart in a multi-chart layout runs as its own copy of the app, opened with ?pane=N
+const urlArg = (k) => { const m = location.search.match(new RegExp('[?&]' + k + '=([^&]*)')); return m ? decodeURIComponent(m[1]) : ''; };
+const PANE = +urlArg('pane') || 0;
+const APP_VER = '2.2 (Profiles, derivatives and layouts)';
 
 // ===== symbols and timeframes =====
 const SYMS = [
@@ -908,6 +926,13 @@ function newInd(t, extra) {
 function indOut(inst, D, ver) {
   if (inst.t === 'pine') return pineOut(inst, D, ver);
   if (inst._v === ver && inst._o) return inst._o;
+  const dx = IND[inst.t];
+  if (dx && dx.out) {
+    let ox;
+    try { ox = dx.out(inst, D); } catch (e) { ox = { vals: [], sv: [], err: String(e.message || e) }; }
+    inst._v = ver; inst._o = ox;
+    return ox;
+  }
   let o;
   try {
     if (inst.t === 'script') o = runScript(inst, D);
@@ -920,6 +945,7 @@ function indTitle(inst) {
   const d = defOf(inst);
   if (inst.t === 'pine') return pineTitle(inst);
   if (inst.t === 'script') return inst.p.name || 'Script';
+  if (d.title) return d.title(inst);
   const args = d.in.map(([k]) => inst.p[k]).filter((v) => v !== 'close');
   return d.sh + (args.length ? ' ' + args.join(' ') : '');
 }
@@ -1103,7 +1129,7 @@ function axisLabel(pn, v) {
     if (state.pct && CH.D.length) { const base = CH.D[CH.i0].c; return ((v / base - 1) * 100).toFixed(2) + '%'; }
     return fmtP(v, curSym().dec);
   }
-  return fmtN(v, pn);
+  return paneFmt(pn, v);
 }
 
 const TSTEP = [60, 300, 900, 1800, 3600, 7200, 10800, 14400, 21600, 43200, DAY, 2 * DAY, 3 * DAY, WEEK, 2 * WEEK, -1, -3, -6, -12, -24, -60];
@@ -1297,6 +1323,7 @@ function plotPath(ctx, pn, a, step) {
 function drawInd(ctx, pn, inst) {
   if (inst.t === 'pine') { drawPine(ctx, pn, inst); return; }
   const d = defOf(inst), o = indOut(inst, CH.D, CH.ver), vals = o.vals || [];
+  if (d.draw) { ctx.save(); d.draw(ctx, pn, inst, o); ctx.restore(); return; }
   const plots = o.plots || d.plots || [];
   if (!pn.main) {
     const lv = o.lv || d.lv || [], band = o.band || d.band;
@@ -1400,6 +1427,7 @@ function drawAxisTags(ctx, pn) {
   for (const inst of list) {
     if (!inst.vis) continue;
     const d = defOf(inst), o = indOut(inst, CH.D, CH.ver), plots = o.plots || d.plots || [];
+    if (o.tags) { for (const g of o.tags) { const y = yOf(pn, g.v); if (y >= pn.y + 6 && y <= pn.y + pn.h - 6) tag(ctx, y, pn.main ? fmtP(g.v, curSym().dec) : paneFmt(pn, g.v), g.col, '#ffffff'); } continue; }
     const last = o.R && o.R.nexec < n ? o.R.nexec - 1 : n - 1;
     (o.vals || []).forEach((a, k) => {
       const v = a[last], pl = plots[k] || {};
@@ -1408,7 +1436,7 @@ function drawAxisTags(ctx, pn) {
       if (y < pn.y + 6 || y > pn.y + pn.h - 6) return;
       if (inst.t === 'pine' && (k > 7 || !(pl.pp && pl.pp.lw > 0))) return;
       const col = inst.c[pl.c !== undefined ? pl.c : k] || (pl.cols ? pineSolid(pl.cols[last]) : null) || pl.color || COL.acc;
-      tag(ctx, y, pn.main ? fmtP(v, curSym().dec) : fmtN(v, pn), col, '#ffffff');
+      tag(ctx, y, pn.main ? fmtP(v, curSym().dec) : paneFmt(pn, v), col, '#ffffff');
     });
   }
 }
@@ -1421,6 +1449,7 @@ function drawTop() {
   ctx.font = FONT;
   renderDraft(ctx);
   const h = CH.hover;
+  layCross(ctx, h);
   if (!h || !CH.D.length) return;
   const pw = plotW(), ph = plotH();
   const i = Math.round(iOf(h.x)), x = px(xOf(i)) + 0.5 / dpr;
@@ -1485,6 +1514,7 @@ cvT.addEventListener('pointerdown', (e) => {
   if (P.ptrs.size > 2) return;
   P.sx = x; P.sy = y; P.moved = false; P.touch = touch; P.crossTap = touch && CH.cross;
   if (rp.pick) { const reg = regionAt(x, y, touch); if (reg.r === 'plot') startReplayAt(Math.round(iOf(x))); P.mode = null; return; }
+  if (vpPick.inst) { const reg = regionAt(x, y, touch); if (reg.r === 'plot') vpPickAt(Math.round(iOf(x))); P.mode = null; return; }
   const reg = regionAt(x, y, touch);
   if (reg.r === 'tax') { P.mode = 'tax'; P.s0 = CH.s; return; }
   if (reg.r === 'pax') { if (!reg.pn || !reg.pn.main) { P.mode = null; return; } P.mode = 'pax'; P.lo0 = reg.pn.lo; P.hi0 = reg.pn.hi; return; }
@@ -5800,6 +5830,1508 @@ hline(sellLvl, "Sell level", color.red)
 `,
 };
 
+// ---- deriv.js ----
+// ===== shared helpers for the data indicators (derivatives and profiles) =====
+// index of the last bar whose time is <= t (bars sorted by time), or -1
+function idxAtT(D, t) {
+  let lo = 0, hi = D.length - 1;
+  if (hi < 0 || t < D[0].t) return -1;
+  while (lo < hi) { const m = (lo + hi + 1) >> 1; if (D[m].t <= t) lo = m; else hi = m - 1; }
+  return lo;
+}
+// first index in a time-sorted array whose key is >= t
+function lbT(a, t, k) {
+  let lo = 0, hi = a.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (a[m][k] < t) lo = m + 1; else hi = m; }
+  return lo;
+}
+function rgbaOf(c) {
+  if (!c) return [0, 0, 0, 1];
+  if (c[0] === '#') {
+    const h = c.length === 4 ? c.slice(1).split('').map((x) => x + x).join('') : c.slice(1);
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length >= 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
+  }
+  const m = c.match(/[\d.]+/g) || [0, 0, 0];
+  return [+m[0] || 0, +m[1] || 0, +m[2] || 0, m.length > 3 ? +m[3] : 1];
+}
+const rgbaStr = (r, g, b, a) => `rgba(${r},${g},${b},${+(+a).toFixed(3)})`;
+function dtStr(t) { if (!(t > 0)) return ''; const d = dz(t); return `${d.getUTCFullYear()}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())}T${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`; }
+function dtParse(s) { const t = Date.parse(s + ':00Z'); return isFinite(t) ? t / 1000 - TZ : NaN; }
+// value text for a pane indicator (uses the indicator's own format when it has one)
+function paneFmt(pn, v) { const o = pn && pn.inst && pn.inst._o; return o && o.fmt ? o.fmt(v) : fmtN(v, pn); }
+function fmtBig(v) {
+  if (!isFinite(v)) return '—';
+  const a = Math.abs(v), s = v < 0 ? '−' : '';
+  if (a >= 1e9) return s + (a / 1e9).toFixed(3) + 'B';
+  if (a >= 1e6) return s + (a / 1e6).toFixed(3) + 'M';
+  if (a >= 1e3) return s + (a / 1e3).toFixed(2) + 'K';
+  if (a === 0) return '0';
+  return s + (a >= 100 ? a.toFixed(1) : a >= 1 ? a.toFixed(3) : a.toFixed(4));
+}
+
+// Settings dialog for the data indicators, laid out like TradingView: Inputs and Style tabs.
+// Each input is [key, label, default, min, max, spec]; spec.t is num, sel, bool, text, dt, col, hdr or info,
+// spec.g is 'st' for the Style tab.
+function extSettings(inst, tab) {
+  const d0 = defOf(inst);
+  const items = (g) => d0.in.filter((x) => ((x[5] && x[5].g) || 'in') === g);
+  const field = ([k, l, v, mn, mx, sp]) => {
+    sp = sp || {};
+    const t = sp.t || (typeof v === 'boolean' ? 'bool' : typeof v === 'number' ? 'num' : 'text'), cur = inst.p[k];
+    if (t === 'hdr') return `<div class="cat" style="padding-left:0">${esc(l)}</div>`;
+    if (t === 'info') return `<p class="note" style="padding:2px 0 8px">${esc(typeof l === 'function' ? l(inst) : l)}</p>`;
+    if (t === 'bool') return `<label class="chk"><input type="checkbox" id="x_${k}" ${cur ? 'checked' : ''}> ${esc(l)}</label>`;
+    if (t === 'col') {
+      const c = rgbaOf(inst.c[sp.ci] || d0.col[sp.ci]);
+      return `<div class="fld"><label for="c_${sp.ci}">${esc(l)}</label><div style="display:flex;gap:8px;align-items:center"><input class="inp" type="color" id="c_${sp.ci}" value="${toHex(rgbaStr(c[0], c[1], c[2], 1))}" style="flex:0 0 64px"><input type="range" id="a_${sp.ci}" min="0" max="100" value="${Math.round(c[3] * 100)}" title="Opacity" aria-label="${esc(l)} opacity" style="flex:1 1 auto;min-width:0;accent-color:var(--acc)"></div></div>`;
+    }
+    if (t === 'sel') return `<div class="fld"><label for="x_${k}">${esc(l)}</label><select class="inp" id="x_${k}">${sp.o.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(cur) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select></div>`;
+    if (t === 'num') return `<div class="fld"><label for="x_${k}">${esc(l)}</label><input class="inp" type="number" inputmode="decimal" id="x_${k}" value="${cur}" step="${sp.step || (Number.isInteger(v) ? 1 : 'any')}" min="${mn}" max="${mx}"></div>`;
+    if (t === 'dt') return `<div class="fld"><label for="x_${k}">${esc(l)}</label><input class="inp" type="datetime-local" id="x_${k}" value="${dtStr(cur)}"></div>`;
+    return `<div class="fld"><label for="x_${k}">${esc(l)}</label><input class="inp" id="x_${k}" value="${esc(cur === undefined ? '' : cur)}" spellcheck="false" autocomplete="off"></div>`;
+  };
+  const tabs = [['in', 'Inputs'], ['st', 'Style']];
+  let cur = tab || 'in';
+  const extra = d0.setBtn ? `<button class="btn" data-xb>${esc(d0.setBtn)}</button>` : '';
+  const d = openDlg(d0.n, `<div class="pTabs">${tabs.map(([k, l]) => `<button data-tab="${k}">${l}</button>`).join('')}</div><div id="xIn">${items('in').map(field).join('') || '<div class="note" style="padding:4px 0">No inputs.</div>'}</div><div id="xSt">${items('st').map(field).join('')}</div>`,
+    { foot: `<button class="btn" data-def>Defaults</button>${extra}<div style="flex:1"></div><button class="btn" data-c>Cancel</button><button class="btn pri" data-ok>OK</button>` });
+  const show = () => { for (const [k] of tabs) $(`[data-tab="${k}"]`, d).classList.toggle('on', k === cur); $('#xIn', d).hidden = cur !== 'in'; $('#xSt', d).hidden = cur !== 'st'; };
+  show();
+  $('.pTabs', d).onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { cur = b.dataset.tab; show(); } };
+  $('[data-c]', d).onclick = closeDlg;
+  if (extra) $('[data-xb]', d).onclick = () => { closeDlg(); d0.setAct(inst); };
+  $('[data-def]', d).onclick = () => {
+    for (const [k, , v, , , sp] of d0.in) {
+      const t = sp && sp.t;
+      if (t === 'col') { const c = rgbaOf(d0.col[sp.ci]); $('#c_' + sp.ci, d).value = toHex(rgbaStr(c[0], c[1], c[2], 1)); $('#a_' + sp.ci, d).value = Math.round(c[3] * 100); continue; }
+      const el = $('#x_' + k, d); if (!el) continue;
+      if (el.type === 'checkbox') el.checked = !!v; else if (t === 'dt') el.value = dtStr(v); else el.value = v;
+    }
+  };
+  $('[data-ok]', d).onclick = () => {
+    pushHist();
+    for (const [k, , v, mn, mx, sp] of d0.in) {
+      const t = sp && sp.t;
+      if (t === 'col') { const c = rgbaOf($('#c_' + sp.ci, d).value), a = clamp((+$('#a_' + sp.ci, d).value || 0) / 100, 0, 1); inst.c[sp.ci] = rgbaStr(c[0], c[1], c[2], a); continue; }
+      const el = $('#x_' + k, d); if (!el) continue;
+      if (el.type === 'checkbox') inst.p[k] = el.checked;
+      else if (t === 'dt') { const x = dtParse(el.value); if (x > 0) inst.p[k] = x; }
+      else if (t === 'sel') inst.p[k] = typeof v === 'number' ? +el.value : el.value;
+      else if (typeof v === 'number') { let x = parseFloat(el.value); if (!isFinite(x)) x = v; x = clamp(x, mn, mx); if (Number.isInteger(v) && !(sp && sp.step && !Number.isInteger(sp.step))) x = Math.round(x); inst.p[k] = x; }
+      else inst.p[k] = el.value.trim();
+    }
+    if (d0.onSet) d0.onSet(inst);
+    inst._v = -1; inst._c = null;
+    closeDlg(); buildLegend(); draw(); saveSoon();
+  };
+}
+
+// ===== crypto derivatives: open interest, funding rate and liquidations, live from Binance =====
+// History comes from Binance's public REST data. The forming bar keeps updating: open interest is
+// polled every 2 seconds (Binance has no open-interest stream), funding and liquidations stream on a WebSocket.
+const DV = {
+  s: '', q: 'USDT', base: '', mark: NaN,
+  ws: null, wsKey: '', route: 0, retry: 0, openAt: 0, lastMsg: 0, got: false,
+  oi: { key: '', per: 0, iv: '', hist: [], live: [], pts: [], from: Infinity, full: false, loading: false, err: '', tok: 0, polling: false, pollAt: 0, retryAt: 0, gapAt: 0 },
+  fr: { key: '', set: [], from: Infinity, est: NaN, next: 0, init: false, loading: false, err: '', tok: 0, refAt: 0, retryAt: 0 },
+  lq: { s: '', ev: [], cov: [], saveT: 0, seg: null },
+  uc: { pts: [], last: NaN, at: 0, loading: false, need: false },
+  timer: 0, drawT: 0, hiddenAt: 0,
+};
+const DV_OIP = [[300, '5m'], [900, '15m'], [1800, '30m'], [3600, '1h'], [7200, '2h'], [14400, '4h'], [21600, '6h'], [43200, '12h'], [86400, '1d']];
+const DV_UNITS = [['coin', 'Coins'], ['usdt', 'USDT'], ['usdc', 'USDC (USD Coin)']];
+const dvUnitLbl = (u) => (u === 'coin' ? (DV.base || 'Coins') : u === 'usdc' ? 'USDC' : 'USDT');
+
+// Binance futures contract behind the chart: the perpetual itself, or the perpetual of a spot symbol
+function dvTarget() {
+  if (FEED !== 'live') return null;
+  const sym = curSym();
+  if (!sym || !sym.live) return null;
+  let s = null;
+  if (sym.live.m === 'fut') s = sym.live.s;
+  else { const f = symOf(sym.live.s + '.P'); if (f && f.live) s = f.live.s; }
+  if (!s) return null;
+  const q = (s.match(/(USDT|USDC)$/) || ['USDT'])[0];
+  return { s, q, base: s.slice(0, -q.length) };
+}
+function dvNeeds() {
+  const n = { oi: false, fr: false, lq: false, any: false };
+  for (const i of state.inds) { const d = IND[i.t]; if (d && d.dv) { n[d.dv] = true; n.any = true; } }
+  return n;
+}
+function dvSwitch(tg) {
+  dvClose();
+  if (DV.lq.s && DV.lq.s !== tg.s) dvSaveLiqNow();
+  DV.s = tg.s; DV.q = tg.q; DV.base = tg.base; DV.mark = NaN; DV.route = 0; DV.retry = 0;
+  Object.assign(DV.oi, { key: '', hist: [], live: [], pts: [], from: Infinity, full: false, err: '', tok: DV.oi.tok + 1, loading: false, retryAt: 0 });
+  Object.assign(DV.fr, { key: '', set: [], from: Infinity, est: NaN, next: 0, init: false, err: '', tok: DV.fr.tok + 1, loading: false, retryAt: 0 });
+}
+// called by the indicators while they compute: starts whatever loading is still missing
+function dvEnsure(kind) {
+  const tg = dvTarget();
+  if (!tg) return null;
+  if (DV.s !== tg.s) dvSwitch(tg);
+  if (kind === 'oi') dvLoadOI(); else if (kind === 'fr') dvLoadFR(); else dvLoadLQ();
+  if (!DV.timer) DV.timer = setInterval(dvTick, 1000);
+  dvConnect();
+  return tg;
+}
+function dvTick() {
+  const n = dvNeeds(), tg = dvTarget();
+  if (!n.any || !tg) { clearInterval(DV.timer); DV.timer = 0; dvClose(); dvSaveLiqNow(); return; }
+  if (tg.s !== DV.s) { dvSwitch(tg); for (const i of state.inds) if (IND[i.t] && IND[i.t].dv) i._v = -1; draw(); return; }
+  const now = Date.now();
+  if (document.hidden) { if (!DV.hiddenAt) DV.hiddenAt = now; return; }
+  if (DV.hiddenAt) { if (now - DV.hiddenAt > 60000) DV.oi.gapAt = 1; DV.hiddenAt = 0; }
+  dvConnect();
+  if (DV.ws && !DV.got && now - DV.openAt > 7000) { DV.route++; dvConnect(true); }
+  if (n.oi) { dvPollOI(); if (DV.oi.gapAt) dvOIGap(); }
+  if (n.fr && DV.fr.next && now > DV.fr.next * 1000 + 8000 && now - DV.fr.refAt > 15000) dvRefreshFR();
+  if (n.lq) dvCoverTick(now);
+  if (DV.uc.need && now - DV.uc.at > 300000) dvLoadUC();
+}
+function dvClose() { DV.wsKey = ''; const w = DV.ws; DV.ws = null; if (w) try { w.close(); } catch (_) { /* closed */ } if (DV.lq.seg) DV.lq.seg = null; }
+function dvConnect(force) {
+  if (!DV.s) return;
+  const n = dvNeeds(), s = DV.s.toLowerCase(), list = [s + '@markPrice@1s'];
+  if (n.lq) list.push(s + '@forceOrder');
+  const key = list.join('/');
+  if (!force && key === DV.wsKey && DV.ws) return;
+  dvClose();
+  DV.wsKey = key;
+  let ws;
+  try { ws = new WebSocket(BN.fut.ws[DV.route % BN.fut.ws.length] + key); } catch (_) { return; }
+  DV.ws = ws; DV.openAt = Date.now(); DV.got = false;
+  ws.onopen = () => { DV.retry = 0; };
+  ws.onmessage = (ev) => {
+    if (DV.ws !== ws) return;
+    let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
+    const d = msg.data || msg;
+    if (!d || d.s && d.s !== DV.s && !(d.o && d.o.s === DV.s)) return;
+    DV.got = true; DV.lastMsg = Date.now();
+    if (d.e === 'markPriceUpdate') {
+      const r = parseFloat(d.r);
+      if (isFinite(r)) DV.fr.est = r;
+      if (d.T > 0) DV.fr.next = Math.round(d.T / 1000);
+      if (+d.p > 0) DV.mark = +d.p;
+      dvDirty(['fr']);
+    } else if (d.e === 'forceOrder' && d.o) {
+      const o = d.o, q = +o.z || +o.q, p = +o.ap || +o.p;
+      if (o.s !== DV.s || !(q > 0 && p > 0)) return;
+      dvAddLiq(+o.T || +d.E || Date.now(), o.S === 'BUY' ? 1 : 0, q, p);
+      dvDirty(['lq']);
+    }
+  };
+  ws.onclose = () => {
+    if (DV.ws !== ws) return;
+    DV.ws = null;
+    const k = DV.wsKey;
+    setTimeout(() => { if (DV.wsKey === k && !DV.ws) dvConnect(true); }, Math.min(15000, 700 * 2 ** DV.retry++));
+  };
+}
+function dvDirty(kinds) {
+  for (const i of state.inds) { const d = IND[i.t]; if (d && d.dv && (!kinds || kinds.includes(d.dv))) i._v = -1; }
+  if (!DV.drawT) DV.drawT = setTimeout(() => { DV.drawT = 0; draw(); updLegend(); }, 120);
+}
+
+// ----- value conversion between coins, USDT and USDC -----
+function dvUC(t) {
+  const P = DV.uc.pts;
+  DV.uc.need = true;
+  if (!P.length) { if (!DV.uc.loading && Date.now() - DV.uc.at > 15000) dvLoadUC(); return DV.uc.last > 0 ? DV.uc.last : NaN; }
+  if (t >= P[P.length - 1].t) return DV.uc.last > 0 ? DV.uc.last : P[P.length - 1].c;
+  const k = idxAtT(P, t);
+  return k < 0 ? P[0].c : P[k].c;
+}
+async function dvLoadUC() {
+  if (DV.uc.loading) return;
+  DV.uc.loading = true; DV.uc.at = Date.now();
+  try {
+    const j = await getJSON(`${BN.spot.rest}/api/v3/klines?symbol=USDCUSDT&interval=1h&limit=1000`);
+    if (Array.isArray(j) && j.length) { DV.uc.pts = j.map((k) => ({ t: Math.round(k[0] / 1000), c: +k[4] })); DV.uc.last = DV.uc.pts[DV.uc.pts.length - 1].c; }
+  } catch (_) { /* tried again later */ }
+  DV.uc.loading = false;
+  dvDirty();
+}
+// value of an amount in the unit the indicator shows: coins, or its quote value in USDT or USDC
+function dvConv(unit, coins, quote, t) {
+  if (unit === 'coin') return coins;
+  if (unit === 'usdt') return DV.q === 'USDT' ? quote : quote * dvUC(t);
+  return DV.q === 'USDC' ? quote : quote / dvUC(t);
+}
+
+// ----- open interest -----
+function dvOIPer(tf, span) {
+  let k = 0;
+  for (let j = 0; j < DV_OIP.length; j++) if (DV_OIP[j][0] <= tf / 3) k = j;
+  while (k < DV_OIP.length - 1 && span / DV_OIP[k][0] > 6000) k++;
+  return DV_OIP[k];
+}
+async function dvLoadOI() {
+  const O = DV.oi, D = CH.D, tf = curTfs();
+  if (!D.length || O.loading || Date.now() < O.retryAt) return;
+  const now = Date.now() / 1000, oldest = now - 30 * DAY + 900, want = Math.max(D[0].t - tf, oldest);
+  const [per, iv] = dvOIPer(tf, Math.max(3600, now - want)), key = DV.s + '|' + iv;
+  if (O.key !== key) { O.key = key; O.per = per; O.iv = iv; O.hist = []; O.from = Infinity; O.full = false; O.err = ''; O.tok++; dvOIMerge(); }
+  if (O.full || (O.hist.length && O.from <= want + per)) return;
+  O.loading = true;
+  const tok = O.tok, s = DV.s;
+  let got = [], end = O.hist.length ? O.from * 1000 - 1 : 0;
+  try {
+    for (let n = 0; n < 12; n++) {
+      const j = await getJSON(`${BN.fut.rest}/futures/data/openInterestHist?symbol=${s}&period=${iv}&limit=500${end ? '&endTime=' + end : ''}`);
+      if (tok !== O.tok || s !== DV.s) return;
+      if (!Array.isArray(j) || !j.length) { O.full = true; break; }
+      const pts = j.map((x) => ({ t: Math.round(x.timestamp / 1000), c: +x.sumOpenInterest, v: +x.sumOpenInterestValue })).filter((p) => p.c > 0).sort((a, b) => a.t - b.t);
+      if (!pts.length) { O.full = true; break; }
+      got = pts.concat(got);
+      if (pts[0].t <= want) break;
+      if (j.length < 500 || pts[0].t <= oldest) { O.full = true; break; }
+      end = pts[0].t * 1000 - 1;
+    }
+    O.err = '';
+  } catch (e) {
+    if (tok !== O.tok) return;
+    O.err = String(e.message || e); O.retryAt = Date.now() + 8000;
+  } finally { if (tok === O.tok) O.loading = false; }
+  if (got.length) {
+    const seen = new Set(O.hist.map((p) => p.t));
+    O.hist = O.hist.concat(got.filter((p) => !seen.has(p.t))).sort((a, b) => a.t - b.t);
+    O.from = O.hist[0].t;
+    dvOIMerge();
+  }
+  dvDirty(['oi']);
+}
+// fills the gap left while the page was in the background
+async function dvOIGap() {
+  const O = DV.oi;
+  if (O.loading || !O.iv) return;
+  O.gapAt = 0;
+  const s = DV.s, tok = O.tok;
+  try {
+    const j = await getJSON(`${BN.fut.rest}/futures/data/openInterestHist?symbol=${s}&period=${O.iv}&limit=200`);
+    if (tok !== O.tok || !Array.isArray(j)) return;
+    const seen = new Set(O.hist.map((p) => p.t));
+    for (const x of j) { const t = Math.round(x.timestamp / 1000); if (!seen.has(t) && +x.sumOpenInterest > 0) O.hist.push({ t, c: +x.sumOpenInterest, v: +x.sumOpenInterestValue }); }
+    O.hist.sort((a, b) => a.t - b.t);
+    dvOIMerge(); dvDirty(['oi']);
+  } catch (_) { O.gapAt = 1; }
+}
+function dvOIMerge() {
+  const O = DV.oi, last = O.hist.length ? O.hist[O.hist.length - 1].t : -Infinity;
+  O.pts = O.hist.concat(O.live.filter((p) => p.t > last));
+}
+async function dvPollOI() {
+  const O = DV.oi;
+  if (O.polling || Date.now() - O.pollAt < 2000) return;
+  O.polling = true; O.pollAt = Date.now();
+  const s = DV.s;
+  try {
+    const j = await getJSON(`${BN.fut.rest}/fapi/v1/openInterest?symbol=${s}`, 5000);
+    if (s !== DV.s) return;
+    const c = +j.openInterest, t = (+j.time || Date.now()) / 1000;
+    if (c > 0) {
+      const m = DV.mark > 0 ? DV.mark : (mk[DV.s + '.P'] || {}).last;
+      const L = O.live[O.live.length - 1];
+      if (!L || t > L.t) {
+        const p = { t, c, v: c * (m > 0 ? m : NaN) };
+        O.live.push(p);
+        if (O.live.length > 50000) O.live.splice(0, O.live.length - 40000);
+        const H = O.pts[O.pts.length - 1];
+        if (!H || t > H.t) O.pts.push(p);
+        dvDirty(['oi']);
+      }
+    }
+  } catch (_) { /* next poll in 2 seconds */ }
+  finally { O.polling = false; }
+}
+// OHLC of open interest for each chart bar: open is the last reading at or before the bar opens,
+// close the last reading up to the bar's end, high and low the extremes in between
+function dvOIBars(D, tf, unit) {
+  const O = DV.oi, P = O.pts, n = D.length, o = F(n), h = F(n), l = F(n), c = F(n);
+  if (!P.length) return null;
+  const tol = Math.max(2 * (O.per || 300), 2 * tf) + 5;
+  const val = (p) => dvConv(unit, p.c, p.v, p.t);
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const t0 = D[i].t, t1 = i + 1 < n ? D[i + 1].t : t0 + tf;
+    while (j < P.length && P[j].t <= t0) j++;
+    let op = NaN;
+    if (j > 0 && t0 - P[j - 1].t <= tol) op = val(P[j - 1]);
+    let hi = op, lo = op, cl = op;
+    for (let k = j; k < P.length && P[k].t <= t1; k++) {
+      const v = val(P[k]);
+      if (v !== v) continue;
+      if (op !== op) { op = v; hi = v; lo = v; }
+      if (v > hi) hi = v;
+      if (v < lo) lo = v;
+      cl = v;
+    }
+    if (op === op) { o[i] = op; h[i] = hi; l[i] = lo; c[i] = cl; }
+  }
+  return { o, h, l, c };
+}
+
+// ----- funding rate -----
+async function dvLoadFR() {
+  const R = DV.fr, D = CH.D;
+  if (!D.length || R.loading || Date.now() < R.retryAt) return;
+  if (R.key !== DV.s) { R.key = DV.s; R.set = []; R.from = Infinity; R.init = false; }
+  const want = D[0].t;
+  const needOld = R.from > want, needInit = !R.init;
+  if (!needOld && !needInit) return;
+  R.loading = true;
+  const tok = R.tok, s = DV.s;
+  try {
+    if (needInit) {
+      const p = await getJSON(`${BN.fut.rest}/fapi/v1/premiumIndex?symbol=${s}`);
+      if (tok !== R.tok) return;
+      const r = parseFloat(p.lastFundingRate);
+      if (isFinite(r) && !(R.est === R.est)) R.est = r;
+      if (+p.nextFundingTime > 0 && !R.next) R.next = Math.round(p.nextFundingTime / 1000);
+      if (+p.markPrice > 0 && !(DV.mark > 0)) DV.mark = +p.markPrice;
+      R.init = true;
+    }
+    if (needOld) {
+      const stop = R.set.length ? R.set[0].T : Infinity, got = [];
+      let start = (want - 9 * 3600) * 1000;
+      for (let n = 0; n < 12; n++) {
+        const j = await getJSON(`${BN.fut.rest}/fapi/v1/fundingRate?symbol=${s}&startTime=${Math.floor(start)}&limit=1000`);
+        if (tok !== R.tok) return;
+        if (!Array.isArray(j) || !j.length) break;
+        let done = false;
+        for (const x of j) { const T = Math.round(x.fundingTime / 1000); if (T >= stop) { done = true; break; } const r = parseFloat(x.fundingRate); if (isFinite(r)) got.push({ T, r }); }
+        if (done || j.length < 1000) break;
+        start = +j[j.length - 1].fundingTime + 1;
+      }
+      const seen = new Set(R.set.map((x) => x.T));
+      R.set = R.set.concat(got.filter((x) => !seen.has(x.T))).sort((a, b) => a.T - b.T);
+      R.from = Math.min(R.from, want);
+    }
+    R.err = '';
+  } catch (e) {
+    if (tok !== R.tok) return;
+    R.err = String(e.message || e); R.retryAt = Date.now() + 8000;
+  } finally { if (tok === R.tok) R.loading = false; }
+  dvDirty(['fr']);
+}
+// after a funding time passes, Binance publishes the settled rate: fetch the latest few
+async function dvRefreshFR() {
+  const R = DV.fr, s = DV.s, tok = R.tok;
+  R.refAt = Date.now();
+  try {
+    const j = await getJSON(`${BN.fut.rest}/fapi/v1/fundingRate?symbol=${s}&limit=5`);
+    if (tok !== R.tok || !Array.isArray(j)) return;
+    const seen = new Set(R.set.map((x) => x.T));
+    for (const x of j) { const T = Math.round(x.fundingTime / 1000), r = parseFloat(x.fundingRate); if (!seen.has(T) && isFinite(r)) R.set.push({ T, r }); }
+    R.set.sort((a, b) => a.T - b.T);
+    const p = await getJSON(`${BN.fut.rest}/fapi/v1/premiumIndex?symbol=${s}`);
+    if (tok !== R.tok) return;
+    if (+p.nextFundingTime > 0) R.next = Math.round(p.nextFundingTime / 1000);
+    const r = parseFloat(p.lastFundingRate); if (isFinite(r)) R.est = r;
+    dvDirty(['fr']);
+  } catch (_) { /* tried again in 15 seconds */ }
+}
+// funding for each chart bar: the rate settled at the end of the bar's funding period;
+// bars of the period that has not settled yet show Binance's live estimate
+function dvFRBars(D, tf) {
+  const R = DV.fr, S = R.set, n = D.length, v = F(n), est = new Uint8Array(n);
+  const lastT = S.length ? S[S.length - 1].T : -Infinity;
+  let j = 0;
+  for (let i = 0; i < n; i++) {
+    const end = i + 1 < n ? D[i + 1].t : D[i].t + tf;
+    while (j < S.length && S[j].T < end - 1) j++;
+    if (j < S.length) { if (S[j].T - end < 8 * 3600 + 60) v[i] = S[j].r * 100; }
+    else if (R.est === R.est && end > lastT && D[i].t >= R.from - 9 * 3600 && (!R.next || end <= R.next + tf)) { v[i] = R.est * 100; est[i] = 1; }
+  }
+  return { v, est };
+}
+
+// ----- liquidations (Binance sends the largest one per second; there is no public history) -----
+function dvLoadLQ() {
+  const L = DV.lq;
+  if (L.s === DV.s) return;
+  L.s = DV.s; L.ev = []; L.cov = []; L.seg = null;
+  try {
+    const a = JSON.parse(localStorage.getItem('cd.liq.' + DV.s) || 'null');
+    if (a && Array.isArray(a.ev)) {
+      const cut = Date.now() - 30 * DAY * 1000;
+      L.ev = a.ev.filter((x) => Array.isArray(x) && x[0] > cut && x[2] > 0 && x[3] > 0);
+      L.cov = (Array.isArray(a.cov) ? a.cov : []).filter((x) => Array.isArray(x) && x[1] > cut && x[1] >= x[0]);
+    }
+  } catch (_) { /* start fresh */ }
+}
+// keeps a record of the time the stream was connected, so bars with no liquidations show 0 and
+// bars from before collection started show nothing
+function dvCoverTick(now) {
+  const L = DV.lq;
+  if (L.s !== DV.s) return;
+  const live = DV.ws && DV.got && now - DV.lastMsg < 4000;
+  if (!live) { L.seg = null; return; }
+  if (!L.seg) { L.seg = [now - 1000, now]; L.cov.push(L.seg); if (L.cov.length > 400) L.cov.splice(0, L.cov.length - 400); }
+  else L.seg[1] = now;
+  if (now % 10000 < 1000) dvSaveLiq();
+}
+function dvAddLiq(t, buy, q, p) {
+  const L = DV.lq;
+  if (L.s !== DV.s) return;
+  L.ev.push([t, buy, q, p]);
+  if (L.ev.length > 60000) L.ev.splice(0, L.ev.length - 50000);
+  if (L.seg) L.seg[1] = Math.max(L.seg[1], t);
+  dvSaveLiq();
+}
+function dvSaveLiq() {
+  if (DV.lq.saveT) return;
+  DV.lq.saveT = setTimeout(() => { DV.lq.saveT = 0; dvSaveLiqNow(); }, 3000);
+}
+function dvSaveLiqNow() {
+  const L = DV.lq;
+  if (!L.s) return;
+  try { localStorage.setItem('cd.liq.' + L.s, JSON.stringify({ ev: L.ev.slice(-25000), cov: L.cov })); } catch (_) { /* storage full or unavailable */ }
+}
+function dvLQBars(D, tf, unit) {
+  const L = DV.lq, n = D.length, buy = F(n), sell = F(n), cntB = new Uint32Array(n), cntS = new Uint32Array(n);
+  if (!n) return { buy, sell, cntB, cntS };
+  const end = (i) => (i + 1 < n ? D[i + 1].t : D[i].t + tf);
+  for (const [a, b] of L.cov) {
+    let i = Math.max(0, idxAtT(D, a / 1000));
+    for (; i < n && D[i].t <= b / 1000; i++) if (end(i) > a / 1000 && buy[i] !== buy[i]) { buy[i] = 0; sell[i] = 0; }
+  }
+  for (const [t, isBuy, q, p] of L.ev) {
+    const ts = t / 1000, i = idxAtT(D, ts);
+    if (i < 0 || ts >= end(i)) continue;
+    const v = dvConv(unit, q, q * p, ts);
+    if (v !== v) continue;
+    if (buy[i] !== buy[i]) { buy[i] = 0; sell[i] = 0; }
+    if (isBuy) { buy[i] += v; cntB[i]++; } else { sell[i] += v; cntS[i]++; }
+  }
+  return { buy, sell, cntB, cntS };
+}
+
+// ----- indicator outputs and drawing -----
+function dvMsg(tg, st) {
+  if (FEED !== 'live') return 'Needs live Binance data';
+  if (!tg) return 'No Binance futures contract for this symbol';
+  if (st && st.err) return 'Binance did not answer, trying again: ' + st.err;
+  if (st && st.loading) return 'Loading from Binance…';
+  return '';
+}
+function dvFmtFor(unit) { return unit === 'coin' ? (v) => fmtBig(v) : (v) => fmtBig(v); }
+function dvOutOI(inst, D) {
+  const tg = dvEnsure('oi'), unit = inst.p.unit, tf = curTfs();
+  if (!tg) return { vals: [], sv: [], msg: dvMsg(tg) };
+  const b = dvOIBars(D, tf, unit);
+  if (!b) return { vals: [], sv: [], msg: dvMsg(tg, DV.oi) || 'Waiting for Binance…' };
+  const n = D.length, li = n - 1;
+  const up = inst.c[0], dn = inst.c[1], lastUp = b.c[li] >= b.o[li];
+  return {
+    vals: [b.c], sv: [b.h, b.l], ohlc: b, fmt: dvFmtFor(unit),
+    tags: b.c[li] === b.c[li] ? [{ v: b.c[li], col: rgbaStr(...rgbaOf(lastUp ? up : dn).slice(0, 3), 1) }] : [],
+    leg: (i) => {
+      if (!(b.o[i] === b.o[i])) return '<span style="color:var(--mute)">no data</span>';
+      const col = rgbaStr(...rgbaOf(b.c[i] >= b.o[i] ? up : dn).slice(0, 3), 1), ch = b.c[i] - b.o[i];
+      return `<span><i>O</i><span style="color:${col}">${fmtBig(b.o[i])}</span></span> <span><i>H</i><span style="color:${col}">${fmtBig(b.h[i])}</span></span> <span><i>L</i><span style="color:${col}">${fmtBig(b.l[i])}</span></span> <span><i>C</i><span style="color:${col}">${fmtBig(b.c[i])}</span></span> <span style="color:${col}">${ch >= 0 ? '+' : '−'}${fmtBig(Math.abs(ch))}</span>`;
+    },
+    msg: DV.oi.err ? dvMsg(tg, DV.oi) : '',
+  };
+}
+function dvDrawOI(ctx, pn, inst, o) {
+  if (o.msg && !o.ohlc) { dvNote(ctx, pn, o.msg); return; }
+  if (!o.ohlc) return;
+  const { o: O, h: H, l: L, c: C } = o.ohlc, s = CH.s, dpr = CH.dpr, one = 1 / dpr;
+  const up = rgbaStr(...rgbaOf(inst.c[0]).slice(0, 3), 1), dn = rgbaStr(...rgbaOf(inst.c[1]).slice(0, 3), 1);
+  if (inst.p.style === 'line') {
+    plotPath(ctx, pn, C, false);
+    ctx.strokeStyle = up; ctx.lineWidth = inst.w || 1.6; ctx.lineJoin = 'round'; ctx.stroke();
+  } else {
+    const bw = s < 3 ? one : Math.max(one, Math.round(s * 0.72 * dpr - (Math.round(s * 0.72 * dpr) % 2 === 0 ? 1 : 0)) / dpr), ww = Math.max(one, Math.round(dpr) / dpr);
+    for (const isUp of [true, false]) {
+      ctx.fillStyle = isUp ? up : dn;
+      for (let i = CH.i0; i <= CH.i1; i++) {
+        const op = O[i]; if (op !== op || (C[i] >= op) !== isUp) continue;
+        const xc = px(xOf(i)), yh = yOf(pn, H[i]), yl = yOf(pn, L[i]), yo = yOf(pn, op), yc = yOf(pn, C[i]);
+        if (inst.p.style === 'bars') { const tk = Math.max(one, px(s * 0.36)); ctx.fillRect(xc - ww / 2, px(yh), ww, Math.max(one, px(yl) - px(yh))); ctx.fillRect(xc - tk, px(yo), tk, ww); ctx.fillRect(xc, px(yc), tk, ww); continue; }
+        if (s < 3) { ctx.fillRect(xc - ww / 2, px(yh), ww, Math.max(one, px(yl) - px(yh))); continue; }
+        const top = px(Math.min(yo, yc)), bot = px(Math.max(yo, yc)), bh = Math.max(one, bot - top);
+        ctx.fillRect(xc - ww / 2, px(yh), ww, Math.max(0, top - px(yh)));
+        ctx.fillRect(xc - ww / 2, top + bh, ww, Math.max(0, px(yl) - top - bh));
+        ctx.fillRect(px(xc - bw / 2), top, bw, bh);
+      }
+    }
+  }
+  if (o.msg) dvNote(ctx, pn, o.msg);
+}
+function dvNote(ctx, pn, text) {
+  ctx.save(); ctx.font = FONT; ctx.fillStyle = COL.mute; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(text, plotW() / 2, pn.y + pn.h / 2); ctx.restore();
+}
+function dvOutFR(inst, D) {
+  const tg = dvEnsure('fr'), tf = curTfs();
+  if (!tg) return { vals: [], sv: [], msg: dvMsg(tg) };
+  if (!DV.fr.set.length && !(DV.fr.est === DV.fr.est)) return { vals: [], sv: [], msg: dvMsg(tg, DV.fr) || 'Waiting for Binance…' };
+  const { v, est } = dvFRBars(D, tf), n = D.length;
+  const fmt = (x) => (isFinite(x) ? x.toFixed(4) + '%' : '—');
+  const left = () => { const s = Math.max(0, Math.round(DV.fr.next - Date.now() / 1000)); return `${p2(Math.floor(s / 3600))}:${p2(Math.floor((s % 3600) / 60))}:${p2(s % 60)}`; };
+  return {
+    vals: [v], sv: [v], lv: [0], est, fmt,
+    tags: v[n - 1] === v[n - 1] ? [{ v: v[n - 1], col: rgbaStr(...rgbaOf(v[n - 1] >= 0 ? inst.c[0] : inst.c[1]).slice(0, 3), 1) }] : [],
+    leg: (i) => {
+      if (!(v[i] === v[i])) return '<span style="color:var(--mute)">no data</span>';
+      const col = rgbaStr(...rgbaOf(v[i] >= 0 ? inst.c[0] : inst.c[1]).slice(0, 3), 1);
+      return `<span style="color:${col}">${fmt(v[i])}</span>${est[i] ? ` <span style="color:var(--mute)">estimated${DV.fr.next && i === n - 1 ? ' · settles in ' + left() : ''}</span>` : ''}`;
+    },
+    msg: DV.fr.err ? dvMsg(tg, DV.fr) : '',
+  };
+}
+function dvCols(ctx, pn, a, colOf, alphaOf, down) {
+  const w = Math.max(1 / CH.dpr, CH.s * 0.62), y0 = yOf(pn, 0);
+  for (let i = CH.i0; i <= CH.i1; i++) {
+    const v = a[i]; if (v !== v || v === 0) continue;
+    const y = yOf(pn, down ? -v : v);
+    ctx.fillStyle = colOf(v, i); ctx.globalAlpha = alphaOf ? alphaOf(i) : 1;
+    ctx.fillRect(px(xOf(i) - w / 2), Math.min(y, y0), Math.max(px(w), 1 / CH.dpr), Math.max(1 / CH.dpr, Math.abs(y - y0)));
+  }
+  ctx.globalAlpha = 1;
+}
+function dvZero(ctx, pn) {
+  const y = px(yOf(pn, 0)) + 0.5 / CH.dpr;
+  ctx.strokeStyle = alpha(COL.mute, 0.6); ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(plotW(), y); ctx.stroke(); ctx.setLineDash([]);
+}
+function dvDrawFR(ctx, pn, inst, o) {
+  if (!o.vals.length) { if (o.msg) dvNote(ctx, pn, o.msg); return; }
+  dvZero(ctx, pn);
+  const a = o.vals[0], pos = inst.c[0], neg = inst.c[1];
+  if (inst.p.style === 'line') {
+    plotPath(ctx, pn, a, true);
+    ctx.strokeStyle = rgbaStr(...rgbaOf(pos).slice(0, 3), 1); ctx.lineWidth = inst.w || 1.6; ctx.stroke();
+  } else dvCols(ctx, pn, a, (v) => (v >= 0 ? pos : neg), inst.p.est ? (i) => (o.est[i] ? 0.45 : 1) : null);
+  if (o.msg) dvNote(ctx, pn, o.msg);
+}
+function dvOutLQ(inst, D) {
+  const tg = dvEnsure('lq'), unit = inst.p.unit, tf = curTfs();
+  if (!tg) return { vals: [], sv: [], msg: dvMsg(tg) };
+  const r = dvLQBars(D, tf, unit), n = D.length, mir = inst.p.mirror;
+  const neg = mir ? r.sell.map((x) => -x) : r.sell;
+  const has = r.buy.some((x) => x === x);
+  const fmt = (v) => fmtBig(Math.abs(v));
+  return {
+    vals: [r.buy, r.sell], sv: [r.buy, neg], lv: [0], liq: r, fmt,
+    tags: [],
+    leg: (i) => (r.buy[i] === r.buy[i]
+      ? `<span style="color:${rgbaStr(...rgbaOf(inst.c[0]).slice(0, 3), 1)}">Buy ${fmtBig(r.buy[i])}${r.cntB[i] ? ' (' + r.cntB[i] + ')' : ''}</span> <span style="color:${rgbaStr(...rgbaOf(inst.c[1]).slice(0, 3), 1)}">Sell ${fmtBig(r.sell[i])}${r.cntS[i] ? ' (' + r.cntS[i] + ')' : ''}</span>`
+      : '<span style="color:var(--mute)">not collected for this bar</span>'),
+    msg: has ? '' : (DV.ws && DV.got ? 'Collecting live liquidations from Binance…' : 'Connecting to Binance…'),
+    n,
+  };
+}
+function dvDrawLQ(ctx, pn, inst, o) {
+  if (!o.liq) { if (o.msg) dvNote(ctx, pn, o.msg); return; }
+  dvZero(ctx, pn);
+  const { buy, sell } = o.liq, cb = inst.c[0], cs = inst.c[1];
+  if (inst.p.mirror) { dvCols(ctx, pn, buy, () => cb); dvCols(ctx, pn, sell, () => cs, null, true); }
+  else {
+    // both upward: the larger column behind, the smaller in front, so both stay visible
+    const big = F(buy.length), small = F(buy.length), bigB = new Uint8Array(buy.length);
+    for (let i = CH.i0; i <= CH.i1; i++) { const b = buy[i], s = sell[i]; if (b !== b) continue; if (b >= s) { big[i] = b; small[i] = s; bigB[i] = 1; } else { big[i] = s; small[i] = b; } }
+    dvCols(ctx, pn, big, (v, i) => (bigB[i] ? cb : cs));
+    dvCols(ctx, pn, small, (v, i) => (bigB[i] ? cs : cb));
+  }
+  if (o.msg) dvNote(ctx, pn, o.msg);
+}
+const DV_NOTE_OI = 'Data: Binance open interest. History is Binance’s published snapshots (Binance keeps the last 30 days); the forming bar updates every 2 seconds.';
+const DV_NOTE_FR = 'Data: Binance funding rate. Each bar shows the rate settled at the end of its funding period; bars of the period that has not settled yet show Binance’s live estimate (lighter).';
+const DV_NOTE_LQ = 'Data: Binance liquidation stream. Binance sends the largest liquidation of each second and has no public history, so bars fill in from the moment this indicator is on the chart; collected data is kept on this device for 30 days.';
+const dvTitle = (nm) => (inst) => `${nm} · Binance${inst.p.unit ? ' · ' + dvUnitLbl(inst.p.unit) : ''}`;
+Object.assign(IND, {
+  dvoi: { n: 'Crypto Open Interest', sh: 'OI', ov: false, cat: 'Derivatives', ext: true, dv: 'oi', col: ['#26a69a', '#ef5350'], plots: [{ n: 'Open interest' }],
+    in: [['unit', 'Units', 'coin', 0, 0, { t: 'sel', o: DV_UNITS }], ['_i1', DV_NOTE_OI, '', 0, 0, { t: 'info' }],
+      ['style', 'Display', 'candles', 0, 0, { t: 'sel', g: 'st', o: [['candles', 'Candles'], ['bars', 'Bars'], ['line', 'Line']] }],
+      ['_c0', 'Up', '', 0, 0, { t: 'col', ci: 0, g: 'st' }], ['_c1', 'Down', '', 0, 0, { t: 'col', ci: 1, g: 'st' }]],
+    out: dvOutOI, draw: dvDraw('oi'), title: dvTitle('Crypto Open Interest') },
+  dvfr: { n: 'Crypto Funding Rate', sh: 'FR', ov: false, cat: 'Derivatives', ext: true, dv: 'fr', col: ['#26a69a', '#ef5350'], plots: [{ n: 'Funding rate' }],
+    in: [['_i1', DV_NOTE_FR, '', 0, 0, { t: 'info' }], ['est', 'Show the live estimate lighter', true, 0, 0, { t: 'bool' }],
+      ['style', 'Display', 'cols', 0, 0, { t: 'sel', g: 'st', o: [['cols', 'Columns'], ['line', 'Step line']] }],
+      ['_c0', 'Positive', '', 0, 0, { t: 'col', ci: 0, g: 'st' }], ['_c1', 'Negative', '', 0, 0, { t: 'col', ci: 1, g: 'st' }]],
+    out: dvOutFR, draw: dvDraw('fr'), title: dvTitle('Crypto Funding Rate') },
+  dvlq: { n: 'Crypto Liquidations', sh: 'Liq', ov: false, cat: 'Derivatives', ext: true, dv: 'lq', col: ['#26a69a', '#ef5350'], plots: [{ n: 'Buy liquidations' }, { n: 'Sell liquidations' }],
+    in: [['unit', 'Units', 'usdt', 0, 0, { t: 'sel', o: DV_UNITS }], ['_i1', DV_NOTE_LQ, '', 0, 0, { t: 'info' }],
+      ['mirror', 'Sell-side below zero', false, 0, 0, { t: 'bool', g: 'st' }],
+      ['_c0', 'Buy-side (shorts liquidated)', '', 0, 0, { t: 'col', ci: 0, g: 'st' }], ['_c1', 'Sell-side (longs liquidated)', '', 0, 0, { t: 'col', ci: 1, g: 'st' }]],
+    out: dvOutLQ, draw: dvDraw('lq'), title: dvTitle('Crypto Liquidations') },
+});
+function dvDraw(k) { return (ctx, pn, inst, o) => (k === 'oi' ? dvDrawOI : k === 'fr' ? dvDrawFR : dvDrawLQ)(ctx, pn, inst, o); }
+
+// ---- prof.js ----
+// ===== volume profile and TPO indicators, built on TradingView's published rules =====
+// Rows: "Number of rows" picks the whole number of ticks per row whose row count lands closest to Row Size.
+// Up/down: a bar with close >= open is up volume, otherwise down volume.
+// Value area: start at the POC and add the larger of the next row above and below; on a tie the row
+// closer to the POC, then the row above; stop when the next row would push the total past the target.
+// Lower-timeframe data comes from Binance for the chart's symbol, with the same timeframe tables.
+
+// ----- calendar arithmetic in UTC (no Date objects in hot loops) -----
+function civil(z) {
+  z += 719468;
+  const era = Math.floor(z / 146097), doe = z - era * 146097, yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+  const doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100)), mp = Math.floor((5 * doy + 2) / 153), m = mp < 10 ? mp + 3 : mp - 9;
+  return [yoe + era * 400 + (m <= 2 ? 1 : 0), m, doy - Math.floor((153 * mp + 2) / 5) + 1];
+}
+function daysFrom(y, m, d) {
+  y -= m <= 2 ? 1 : 0;
+  const era = Math.floor(y / 400), yoe = y - era * 400, doy = Math.floor((153 * (m + (m > 2 ? -3 : 9)) + 2) / 5) + d - 1;
+  return era * 146097 + yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy - 719468;
+}
+const yStartT = (y) => daysFrom(y, 1, 1) * DAY;
+const mondayOf = (t) => { const d = Math.floor(t / DAY); return (d - (((d + 3) % 7) + 7) % 7) * DAY; };
+
+// ----- lower-timeframe bars from Binance (kept live with kline streams) -----
+const VP_IV = { 60: '1m', 300: '5m', 900: '15m', 1800: '30m', 3600: '1h', 7200: '2h', 14400: '4h', 86400: '1d' };
+const LT = { sets: new Map(), ws: { fut: null, spot: null }, key: { fut: '', spot: '' }, route: { fut: 0, spot: 0 }, retry: { fut: 0, spot: 0 }, openAt: { fut: 0, spot: 0 }, got: { fut: false, spot: false }, timer: 0, drawT: 0, agg: new Map(), tickBusy: {} };
+const VP_TICK = {};
+// TradingView's table for session and periodic profiles (chart timeframe -> lower timeframe)
+function vpLtfTable(tf) { const m = tf / 60; return m <= 15 ? 60 : m <= 30 ? 300 : m <= 60 ? 600 : m <= 120 ? 900 : m <= 240 ? 1800 : 3600; }
+// visible, fixed and anchored profiles: first of 1, 5, 15, 30, 60, 240, 1D with fewer than 5000 bars in the range
+function vpLtf5000(span) { for (const s of [60, 300, 900, 1800, 3600, 14400, 86400]) if (Math.floor(span / s) + 1 < 5000) return s; return 86400; }
+function aggBars(D, sec, key) {
+  const m = LT.agg.get(key);
+  if (m && m.ref === D && m.n === D.length && m.lt === (D.length ? D[D.length - 1].t + D[D.length - 1].v + D[D.length - 1].c : 0)) return m.out;
+  const out = [];
+  let cur = null;
+  for (const b of D) {
+    const t = Math.floor(b.t / sec) * sec;
+    if (!cur || cur.t !== t) { cur = { t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }; out.push(cur); }
+    else { if (b.h > cur.h) cur.h = b.h; if (b.l < cur.l) cur.l = b.l; cur.c = b.c; cur.v += b.v; }
+  }
+  LT.agg.set(key, { ref: D, n: D.length, lt: D.length ? D[D.length - 1].t + D[D.length - 1].v + D[D.length - 1].c : 0, out });
+  if (LT.agg.size > 12) LT.agg.delete(LT.agg.keys().next().value);
+  return out;
+}
+// Bars of `sec` seconds for the chart's symbol back to `fromT`. Uses the chart's own bars when they are
+// the same or can be added up exactly; otherwise loads them from Binance.
+function ltfGet(sec, fromT) {
+  const sym = curSym(), tf = curTfs(), D = CH.D;
+  if (sec === tf) return { bars: D, ok: true, src: 'chart' };
+  if (sec > tf && sec % tf === 0 && tf < WEEK) return { bars: aggBars(D, sec, 'c|' + sec), ok: true, src: 'chart' };
+  if (!sym.live) return { bars: D, ok: true, src: 'approx' };
+  const bsec = sec === 600 ? 300 : sec, key = sym.s + '|' + bsec;
+  let S = LT.sets.get(key);
+  if (!S) { S = { key, id: sym.s, m: sym.live.m, s: sym.live.s, bsec, iv: VP_IV[bsec], bars: [], from: Infinity, full: false, loading: false, tok: 0, err: '', used: 0, ver: 0, want: Infinity, retryAt: 0 }; LT.sets.set(key, S); }
+  S.used = Date.now();
+  if (fromT < S.want) S.want = fromT;
+  ltLoad(S);
+  if (!LT.timer) LT.timer = setInterval(ltTick, 1000);
+  ltConnect(S.m);
+  const bars = sec === 600 ? aggBars(S.bars, 600, S.key + '|600') : S.bars;
+  return { bars, ok: S.bars.length > 0 && (S.from <= fromT + bsec || S.full), loading: S.loading, err: S.err, src: 'binance' };
+}
+async function ltLoad(S) {
+  if (S.loading || Date.now() < S.retryAt || S.full && S.bars.length) return;
+  const init = !S.bars.length;
+  if (!init && S.from <= S.want) return;
+  if (S.bars.length > 150000) return;
+  S.loading = true;
+  const tok = S.tok, lim = BN[S.m].lim;
+  let end = init ? 0 : S.from * 1000 - 1, got = [];
+  try {
+    for (let n = 0; n < 6; n++) {
+      const j = await getJSON(klineUrl(S.m, S.s, S.iv, end, lim));
+      if (tok !== S.tok) return;
+      if (!Array.isArray(j) || !j.length) { S.full = true; break; }
+      const bars = toBars(j);
+      got = bars.concat(got);
+      if (j.length < lim) { S.full = true; break; }
+      if (bars[0].t <= S.want - S.bsec) break;
+      end = bars[0].t * 1000 - 1;
+    }
+    S.err = '';
+  } catch (e) { if (tok !== S.tok) return; S.err = String(e.message || e); S.retryAt = Date.now() + 6000; }
+  finally { if (tok === S.tok) S.loading = false; }
+  if (got.length) {
+    const first = S.bars.length ? S.bars[0].t : Infinity;
+    S.bars = got.filter((b) => b.t < first).concat(S.bars);
+    S.from = S.bars[0].t; S.ver++;
+  }
+  ltDirty();
+}
+function ltTick() {
+  const now = Date.now();
+  for (const [k, S] of LT.sets) if (now - S.used > 30000) { S.tok++; LT.sets.delete(k); }
+  if (!LT.sets.size) { clearInterval(LT.timer); LT.timer = 0; }
+  for (const m of ['fut', 'spot']) {
+    ltConnect(m);
+    if (LT.ws[m] && !LT.got[m] && now - LT.openAt[m] > 7000) { LT.route[m]++; ltConnect(m, true); }
+  }
+}
+function ltConnect(m, force) {
+  const list = [...LT.sets.values()].filter((S) => S.m === m && Date.now() - S.used < 30000).map((S) => S.s.toLowerCase() + '@kline_' + S.iv).sort();
+  const key = list.join('/');
+  if (!force && key === LT.key[m] && (LT.ws[m] || !key)) return;
+  const old = LT.ws[m]; LT.ws[m] = null; LT.key[m] = key;
+  if (old) try { old.close(); } catch (_) { /* closed */ }
+  if (!key) return;
+  let ws;
+  try { ws = new WebSocket(BN[m].ws[LT.route[m] % BN[m].ws.length] + key); } catch (_) { return; }
+  LT.ws[m] = ws; LT.openAt[m] = Date.now(); LT.got[m] = false;
+  ws.onopen = () => { if (LT.retry[m]) for (const S of LT.sets.values()) if (S.m === m) ltGap(S); LT.retry[m] = 0; };
+  ws.onmessage = (ev) => {
+    if (LT.ws[m] !== ws) return;
+    let msg; try { msg = JSON.parse(ev.data); } catch (_) { return; }
+    const d = msg.data || msg;
+    if (!d || d.e !== 'kline' || !d.k) return;
+    LT.got[m] = true;
+    const k = d.k;
+    for (const S of LT.sets.values()) {
+      if (S.m !== m || S.s !== d.s || S.iv !== k.i || !S.bars.length) continue;
+      const bar = { t: Math.round(k.t / 1000), o: +k.o, h: +k.h, l: +k.l, c: +k.c, v: +k.v }, L = S.bars[S.bars.length - 1];
+      if (bar.t === L.t) S.bars[S.bars.length - 1] = bar;
+      else if (bar.t > L.t) S.bars.push(bar);
+      else { const j = idxAtT(S.bars, bar.t); if (j >= 0 && S.bars[j].t === bar.t) S.bars[j] = bar; }
+      S.ver++;
+    }
+    ltDirty();
+  };
+  ws.onclose = () => { if (LT.ws[m] !== ws) return; LT.ws[m] = null; const kk = LT.key[m]; setTimeout(() => { if (LT.key[m] === kk && !LT.ws[m]) ltConnect(m, true); }, Math.min(15000, 700 * 2 ** LT.retry[m]++)); };
+}
+async function ltGap(S) {
+  try {
+    const bars = toBars(await getJSON(klineUrl(S.m, S.s, S.iv, 0, 300)));
+    for (const b of bars) {
+      const L = S.bars[S.bars.length - 1];
+      if (!L || b.t > L.t) S.bars.push(b);
+      else { const j = idxAtT(S.bars, b.t); if (j >= 0 && S.bars[j].t === b.t) S.bars[j] = b; }
+    }
+    S.ver++; ltDirty();
+  } catch (_) { /* the stream keeps going */ }
+}
+function ltDirty() { if (!LT.drawT) LT.drawT = setTimeout(() => { LT.drawT = 0; draw(); }, 150); }
+// tick size from Binance's exchange information (cached for a day)
+function vpTickOf(sym) {
+  if (VP_TICK[sym.s]) return VP_TICK[sym.s];
+  if (sym.live) vpLoadTick(sym);
+  return Math.pow(10, -sym.dec);
+}
+async function vpLoadTick(sym) {
+  const m = sym.live.m, bk = m === 'fut' ? 'fut' : 'spot:' + sym.live.s;
+  if (LT.tickBusy[bk]) return;
+  LT.tickBusy[bk] = true;
+  try {
+    if (m === 'fut') {
+      let map = null;
+      try { const c = JSON.parse(localStorage.getItem('cd.ticks.fut') || 'null'); if (c && c.m && Date.now() - c.at < DAY * 1000) map = c.m; } catch (_) { /* refetch */ }
+      if (!map) {
+        const j = await getJSON(BN.fut.rest + '/fapi/v1/exchangeInfo', 20000);
+        map = {};
+        for (const x of j.symbols || []) { const f = (x.filters || []).find((y) => y.filterType === 'PRICE_FILTER'); if (f && +f.tickSize > 0) map[x.symbol] = +f.tickSize; }
+        try { localStorage.setItem('cd.ticks.fut', JSON.stringify({ at: Date.now(), m: map })); } catch (_) { /* storage full */ }
+      }
+      for (const k in map) VP_TICK[k + '.P'] = map[k];
+    } else {
+      const j = await getJSON(`${BN.spot.rest}/api/v3/exchangeInfo?symbol=${sym.live.s}`);
+      const x = (j.symbols || [])[0], f = x && (x.filters || []).find((y) => y.filterType === 'PRICE_FILTER');
+      if (f && +f.tickSize > 0) VP_TICK[sym.s] = +f.tickSize;
+    }
+    for (const i of state.inds) if (IND[i.t] && IND[i.t].vp) i._c = null;
+    ltDirty();
+  } catch (_) { setTimeout(() => { LT.tickBusy[bk] = false; }, 30000); }
+}
+
+// ----- the profile maths -----
+function vpGrid(lo, hi, tick, layout, size) {
+  const range = Math.max(0, Math.round((hi - lo) / tick));
+  let tpr;
+  if (layout === 'ticks') tpr = Math.max(1, Math.round(size));
+  else if (layout === 'hd') tpr = Math.max(1, Math.round(size), Math.ceil(range / 400));
+  else if (!range) tpr = 1;
+  else {
+    const raw = range / size, f = Math.max(1, Math.floor(raw)), c = Math.max(1, Math.ceil(raw));
+    const rf = Math.ceil(range / f), rc = Math.ceil(range / c);
+    tpr = Math.abs(rc - size) < Math.abs(rf - size) ? c : f;
+  }
+  return { lo, step: tpr * tick, n: Math.max(1, Math.ceil(range / tpr)), tpr };
+}
+// adds bars L[a..b) to the rows; a bar's volume is shared by the rows its high-low range covers,
+// in proportion to the part of its range inside each row
+function vpFill(L, a, b, g, up, dn, tEnd) {
+  const n = g.n, st = g.step, lo = g.lo, row = (p) => Math.min(n - 1, Math.max(0, Math.floor((p - lo) / st + 1e-9)));
+  for (let k = a; k < b; k++) {
+    const x = L[k];
+    if (x.t >= tEnd) break;
+    const v = x.v; if (!(v > 0)) continue;
+    const A = x.c >= x.o ? up : dn, k0 = row(x.l), k1 = row(x.h);
+    if (k0 === k1 || !(x.h > x.l)) { A[k0] += v; continue; }
+    const span = x.h - x.l;
+    for (let r = k0; r <= k1; r++) {
+      const r0 = lo + r * st, ov = Math.min(x.h, r === n - 1 ? Infinity : r0 + st) - Math.max(x.l, r0);
+      if (ov > 0) A[r] += (v * ov) / span;
+    }
+  }
+}
+// POC and value area. VP stops before passing the target; TPO keeps adding until it reaches it.
+function vpVA(tot, pct, tpo) {
+  const n = tot.length;
+  let total = 0;
+  for (let k = 0; k < n; k++) total += tot[k];
+  if (!(total > 0)) return null;
+  const mid = (n - 1) / 2;
+  let poc = 0;
+  for (let k = 1; k < n; k++) {
+    const a = tot[k], b = tot[poc];
+    if (a > b || (a === b && (Math.abs(k - mid) < Math.abs(poc - mid) || (Math.abs(k - mid) === Math.abs(poc - mid) && k > poc)))) poc = k;
+  }
+  const target = (total * pct) / 100;
+  let vol = tot[poc], up = poc, dn = poc;
+  for (;;) {
+    if (tpo && vol >= target) break;
+    const ca = up + 1 < n ? tot[up + 1] : -1, cb = dn > 0 ? tot[dn - 1] : -1;
+    if (ca < 0 && cb < 0) break;
+    const takeUp = ca !== cb ? ca > cb : up + 1 - poc <= poc - (dn - 1);
+    const c = takeUp ? ca : cb;
+    if (!tpo && vol + c > target) break;
+    vol += c;
+    if (takeUp) up++; else dn--;
+  }
+  return { poc, vah: up, val: dn, total, vol };
+}
+function vpMake(L, a, b, tick, layout, size, pct, tEnd) {
+  let lo = Infinity, hi = -Infinity, cnt = 0;
+  for (let k = a; k < b; k++) { const x = L[k]; if (x.t >= tEnd) break; if (x.l < lo) lo = x.l; if (x.h > hi) hi = x.h; cnt++; }
+  if (!cnt || !(hi >= lo)) return null;
+  const g = vpGrid(lo, hi, tick, layout, size), up = new Float64Array(g.n), dn = new Float64Array(g.n);
+  vpFill(L, a, b, g, up, dn, tEnd);
+  const tot = new Float64Array(g.n);
+  let mx = 0, md = 0;
+  for (let k = 0; k < g.n; k++) { tot[k] = up[k] + dn[k]; if (tot[k] > mx) mx = tot[k]; const d = Math.abs(up[k] - dn[k]); if (d > md) md = d; }
+  const va = vpVA(tot, pct, false);
+  if (!va) return null;
+  return { g, up, dn, tot, mx, md, ...va, lo, hi, pocP: g.lo + (va.poc + 0.5) * g.step, vahP: g.lo + (va.vah + 1) * g.step, valP: g.lo + va.val * g.step };
+}
+
+// ----- session and period keys (UTC, the exchange time zone of Binance) -----
+function vpSesKey(p) {
+  if (p.ses === 'pre' || p.ses === 'post') return () => null;
+  if (p.ses === 'custom') {
+    const m = String(p.sesT || '').match(/^(\d{2}):?(\d{2})\s*-\s*(\d{2}):?(\d{2})$/);
+    if (!m) return (t) => Math.floor(t / DAY);
+    const s = (+m[1] * 60 + +m[2]) * 60, e = (+m[3] * 60 + +m[4]) * 60, off = p.sesZ === 'chart' ? TZ : 0;
+    if (s === e) return (t) => Math.floor((t + off - s) / DAY);
+    return (t) => {
+      const u = t + off, tod = ((u % DAY) + DAY) % DAY, day = Math.floor(u / DAY);
+      if (s < e) return tod >= s && tod < e ? day : null;
+      return tod >= s ? day : tod < e ? day - 1 : null;
+    };
+  }
+  return (t) => Math.floor(t / DAY);
+}
+function vpPerKey(n, unit, tf) {
+  n = Math.max(1, Math.round(n));
+  const yc = new Map(), yOf = (t) => { const d = Math.floor(t / DAY), k = Math.floor(d / 31); let r = yc.get(k); if (!r) { r = civil(d)[0]; yc.set(k, r); } const ys = yStartT(r); return t < ys ? r - 1 : t >= yStartT(r + 1) ? r + 1 : r; };
+  if (unit === 'month') return (t) => { const [y, m] = civil(Math.floor(t / DAY)); return y * 1e6 + Math.floor((m - 1) / n); };
+  if (unit === 'week') return (t) => { const y = yOf(t); return y * 1e6 + Math.floor((t - mondayOf(yStartT(y))) / (n * WEEK)); };
+  const sz = unit === 'bar' ? tf : unit === 'min' ? 60 : unit === 'hour' ? 3600 : DAY;
+  return (t) => { const y = yOf(t); return y * 1e6 + Math.floor(Math.floor((t - yStartT(y)) / sz) / n); };
+}
+// splits chart bars and lower-timeframe bars into periods with the same key
+function vpGroups(D, L, keyOf) {
+  const out = [], byKey = new Map();
+  for (let i = 0; i < D.length; i++) {
+    const k = keyOf(D[i].t);
+    if (k === null) continue;
+    let g = byKey.get(k);
+    if (!g) { g = { key: k, i0: i, i1: i, a: -1, b: -1 }; byKey.set(k, g); out.push(g); }
+    g.i1 = i;
+  }
+  for (let j = 0; j < L.length; j++) {
+    const g = byKey.get(keyOf(L[j].t));
+    if (!g) continue;
+    if (g.a < 0) g.a = j;
+    g.b = j + 1;
+  }
+  return out;
+}
+const vpSig = (L, a, b) => { const x = L[b - 1]; return `${b - a}|${L[a].t}|${x.t}|${x.v}|${x.h}|${x.l}|${x.c}`; };
+
+// ----- drawing a histogram into a box -----
+function vpCol(c, i) { return c[i] || 'rgba(0,0,0,0)'; }
+function vpHist(ctx, pn, inst, P, x0, x1, place, wPct) {
+  const p = inst.p, c = inst.c, g = P.g, W = (x1 - x0) * clamp(wPct, 1, 100) / 100, right = place === 'right';
+  if (!(W > 0.5)) return;
+  const box = c[9];
+  if (box && rgbaOf(box)[3] > 0 && inst.t !== 'vrvp') { ctx.fillStyle = box; const yt = yOf(pn, g.lo + g.n * g.step), yb = yOf(pn, g.lo); ctx.fillRect(x0, yt, x1 - x0, yb - yt); }
+  if (p.showVP === false) return;
+  const mode = p.vol, mx = mode === 'delta' ? P.md : P.mx;
+  if (!(mx > 0)) return;
+  ctx.font = '10px "Hanken Grotesk", system-ui, sans-serif'; ctx.textBaseline = 'middle';
+  for (let k = 0; k < g.n; k++) {
+    const yt = yOf(pn, g.lo + (k + 1) * g.step), yb = yOf(pn, g.lo + k * g.step);
+    if (yb < pn.y || yt > pn.y + pn.h) continue;
+    const h = yb - yt, gap = h > 3 ? 1 : 0, y = yt + gap / 2, hh = Math.max(1 / CH.dpr, h - gap), va = k >= P.val && k <= P.vah;
+    const cu = vpCol(c, va ? 2 : 0), cd = vpCol(c, va ? 3 : 1);
+    let segs;
+    if (mode === 'tot') segs = [[W * P.tot[k] / mx, cu]];
+    else if (mode === 'delta') { const d = P.up[k] - P.dn[k]; segs = [[W * Math.abs(d) / mx, d >= 0 ? cu : cd]]; }
+    else segs = [[W * P.up[k] / mx, cu], [W * P.dn[k] / mx, cd]];
+    let xx = right ? x1 : x0;
+    for (const [len, col] of segs) {
+      if (!(len > 0)) continue;
+      ctx.fillStyle = col;
+      if (right) { ctx.fillRect(xx - len, y, len, hh); xx -= len; } else { ctx.fillRect(xx, y, len, hh); xx += len; }
+    }
+    if (p.showValues && h >= 9) {
+      const txt = mode === 'tot' ? fmtV(P.tot[k]) : mode === 'delta' ? (P.up[k] - P.dn[k] < 0 ? '−' : '') + fmtV(Math.abs(P.up[k] - P.dn[k])) : `${fmtV(P.up[k])} × ${fmtV(P.dn[k])}`;
+      ctx.fillStyle = vpCol(c, 8); ctx.textAlign = right ? 'right' : 'left';
+      ctx.fillText(txt, right ? x1 - 3 : x0 + 3, yt + h / 2);
+    }
+  }
+  ctx.textAlign = 'left';
+}
+function vpLine(ctx, x0, x1, y, col, lw, dash) {
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash || []);
+  const yy = px(y) + (lw % 2 ? 0.5 / CH.dpr : 0);
+  ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x1, yy); ctx.stroke(); ctx.setLineDash([]);
+}
+// x where a level drawn to the right first meets a later bar (TradingView's "extend right")
+function vpCross(level, fromI) {
+  const D = CH.D;
+  for (let i = fromI; i < D.length; i++) if (D[i].l <= level && D[i].h >= level) return xOf(i);
+  return plotW();
+}
+function vpLevels(ctx, pn, inst, P, x0, x1, lastI) {
+  const p = inst.p, c = inst.c, lw = p.lw || 1;
+  const lines = [[p.showPoc, P.pocP, 4, p.extPoc], [p.showVah, P.vahP, 6, p.extVah], [p.showValL, P.valP, 6, p.extVal]];
+  for (const [on, v, ci, ext] of lines) {
+    if (!on && !ext) continue;
+    const y = yOf(pn, v);
+    if (on) vpLine(ctx, x0, x1, y, vpCol(c, ci), lw);
+    if (ext && lastI !== undefined) vpLine(ctx, x1, vpCross(v, lastI + 1), y, vpCol(c, ci), lw);
+  }
+}
+// developing POC and value area: the profile of the session so far, at the end of every chart bar
+function vpDev(L, a, b, D, i0, i1, tf, tick, p, tEnd) {
+  const n = i1 - i0 + 1, poc = F(n), vah = F(n), val = F(n);
+  let lo = Infinity, hi = -Infinity, j = a;
+  for (let i = i0; i <= i1; i++) {
+    const end = Math.min(tEnd, i + 1 < D.length ? D[i + 1].t : D[i].t + tf);
+    while (j < b && L[j].t < end) { if (L[j].l < lo) lo = L[j].l; if (L[j].h > hi) hi = L[j].h; j++; }
+    if (j === a) continue;
+    const P = vpMake(L, a, j, tick, p.layout, p.size, p.va, end);
+    if (P) { poc[i - i0] = P.pocP; vah[i - i0] = P.vahP; val[i - i0] = P.valP; }
+  }
+  return { poc, vah, val };
+}
+function vpStep(ctx, pn, i0, arr, col, lw) {
+  ctx.beginPath();
+  let pen = false, ly = 0;
+  for (let k = 0; k < arr.length; k++) {
+    const v = arr[k], i = i0 + k;
+    if (v !== v) { pen = false; continue; }
+    const x = xOf(i) - CH.s / 2, y = yOf(pn, v);
+    if (!pen) { ctx.moveTo(x, y); pen = true; } else { ctx.lineTo(x, ly); ctx.lineTo(x, y); }
+    ctx.lineTo(x + CH.s, y); ly = y;
+  }
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke();
+}
+function vpNote(ctx, pn, text) {
+  ctx.save(); ctx.font = FONT; ctx.fillStyle = COL.mute; ctx.textAlign = 'right'; ctx.textBaseline = 'bottom';
+  ctx.fillText(text, plotW() - 8, pn.y + pn.h - 6); ctx.restore();
+}
+const vpEnd = () => { const D = CH.D, n = D.length; return n ? (n > 1 ? D[n - 1].t + (D[n - 1].t - D[n - 2].t) : D[n - 1].t + curTfs()) : 0; };
+const vpChartEnd = () => { const D = CH.D, n = D.length; return n ? D[n - 1].t + curTfs() : 0; };
+
+// ----- session, session HD and periodic profiles -----
+function vpSessions(ctx, pn, inst, kind) {
+  const D = CH.D, n = D.length, p = inst.p, tf = curTfs();
+  if (!n) return;
+  const sym = curSym(), tick = vpTickOf(sym), tEnd = vpChartEnd();
+  if (kind === 'svp' && (p.ses === 'pre' || p.ses === 'post')) { vpNote(ctx, pn, 'This market trades around the clock, so it has no ' + (p.ses === 'pre' ? 'pre-market' : 'post-market') + ' session.'); return; }
+  const keyOf = kind === 'pvp' ? vpPerKey(p.perN, p.perU, tf) : vpSesKey(p);
+  // which lower timeframe: TradingView's table; HD uses finer data for what is on screen
+  let sec = vpLtfTable(tf);
+  const visSpan = (D[Math.min(n - 1, CH.i1)].t - D[Math.max(0, CH.i0)].t) + tf;
+  if (kind === 'svphd') for (const s of [60, 300, 900, 1800, 3600]) { if (visSpan / s <= 30000) { sec = Math.min(sec, s); break; } }
+  // groups for the whole chart; lower-timeframe data is asked for back to the oldest visible period
+  const first = D[Math.max(0, CH.i0 - 1)].t, src = ltfGet(sec, Math.floor(first / DAY) * DAY);
+  if (!src.bars.length) { vpNote(ctx, pn, src.err ? 'Binance did not answer, trying again' : 'Loading lower-timeframe data from Binance…'); return; }
+  const L = src.bars, groups = vpGroups(D, L, keyOf);
+  // HD: rows follow the zoom: about one row per 4 pixels of price, the same size for every visible profile
+  let hdTpr = 0;
+  if (kind === 'svphd') {
+    const ppx = (pn.hi - pn.lo) / Math.max(1, pn.h - pn.pt - pn.pb), raw = Math.max(1, (ppx * 4) / tick), mag = Math.pow(10, Math.floor(Math.log10(raw))), f = raw / mag;
+    hdTpr = Math.max(1, Math.round((f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * mag));
+  }
+  const sig0 = [kind, p.layout, p.size, p.va, p.vol, p.perN, p.perU, p.ses, p.sesT, p.sesZ, tick, sec, src.src, hdTpr, p.showDevPoc, p.showDevVa].join('|');
+  if (!inst._c || inst._c.sig !== sig0) inst._c = { sig: sig0, map: new Map() };
+  const cache = inst._c.map;
+  let rows = 0;
+  const show = [];
+  for (let k = groups.length - 1; k >= 0; k--) {
+    const g = groups[k];
+    if (g.a < 0) continue;
+    const sig = vpSig(L, g.a, g.b);
+    let P = cache.get(g.key);
+    if (!P || P.sig !== sig) {
+      P = vpMake(L, g.a, g.b, tick, kind === 'svphd' ? 'hd' : p.layout, kind === 'svphd' ? hdTpr : p.size, p.va, tEnd);
+      if (P) { P.sig = sig; if (p.showDevPoc || p.showDevVa) P.dev = vpDev(L, g.a, g.b, D, g.i0, g.i1, tf, tick, kind === 'svphd' ? { layout: 'hd', size: hdTpr, va: p.va } : p, tEnd); cache.set(g.key, P); }
+    }
+    if (!P) continue;
+    rows += P.g.n;
+    if (rows >= 6000) break;
+    if (g.i1 >= CH.i0 - 1 && g.i0 <= CH.i1 + 1) show.push([g, P]);
+  }
+  if (cache.size > 400) for (const k of [...cache.keys()].slice(0, cache.size - 400)) cache.delete(k);
+  const lw = p.lw || 1;
+  for (const [g, P] of show) {
+    const x0 = xOf(g.i0) - CH.s / 2, x1 = xOf(g.i1) + CH.s / 2;
+    vpHist(ctx, pn, inst, P, x0, x1, p.place, p.width);
+    vpLevels(ctx, pn, inst, P, x0, x1, g.i1);
+    if (P.dev) {
+      if (p.showDevPoc) vpStep(ctx, pn, g.i0, P.dev.poc, vpCol(inst.c, 5), lw);
+      if (p.showDevVa) { vpStep(ctx, pn, g.i0, P.dev.vah, vpCol(inst.c, 7), lw); vpStep(ctx, pn, g.i0, P.dev.val, vpCol(inst.c, 7), lw); }
+    }
+  }
+  if (src.src === 'approx') vpNote(ctx, pn, 'Built from the chart’s own bars (no lower-timeframe data for this symbol)');
+  else if (src.loading && !show.length) vpNote(ctx, pn, 'Loading lower-timeframe data from Binance…');
+}
+
+// ----- one profile over a time range: visible range, fixed range, auto anchored -----
+function vpRange(ctx, pn, inst, t0, t1, x0, x1, place, lastI) {
+  const p = inst.p, sym = curSym(), tick = vpTickOf(sym), tf = curTfs();
+  const sec = vpLtf5000(t1 - t0), src = ltfGet(sec, t0);
+  if (!src.bars.length || (src.src === 'binance' && !src.ok)) { vpNote(ctx, pn, src.err ? 'Binance did not answer, trying again' : 'Loading lower-timeframe data from Binance…'); return null; }
+  const L = src.bars, a = lbT(L, t0, 't'), b = lbT(L, t1, 't');
+  if (b <= a) return null;
+  const sig = [inst.t, p.layout, p.size, p.va, tick, sec, src.src, vpSig(L, a, b)].join('|');
+  let P = inst._c && inst._c.sig === sig ? inst._c.P : null;
+  if (!P) { P = vpMake(L, a, b, tick, p.layout, p.size, p.va, Math.min(t1, vpChartEnd())); inst._c = { sig, P }; }
+  if (!P) return null;
+  vpHist(ctx, pn, inst, P, x0, x1, place, p.width);
+  vpLevels(ctx, pn, inst, P, x0, x1, lastI);
+  if (src.src === 'approx') vpNote(ctx, pn, 'Built from the chart’s own bars (no lower-timeframe data for this symbol)');
+  return P;
+}
+function vpVisible(ctx, pn, inst) {
+  const D = CH.D, n = D.length, tf = curTfs();
+  if (!n) return;
+  const i0 = clamp(Math.ceil(iOf(0) - 0.5), 0, n - 1), i1 = clamp(Math.floor(iOf(plotW()) + 0.5), 0, n - 1);
+  if (i1 < i0) return;
+  const t0 = D[i0].t, t1 = i1 + 1 < n ? D[i1 + 1].t : D[i1].t + tf;
+  vpRange(ctx, pn, inst, t0, t1, Math.max(0, xOf(i0) - CH.s / 2), plotW(), inst.p.place, undefined);
+}
+function vpFixed(ctx, pn, inst) {
+  const D = CH.D, n = D.length, p = inst.p, tf = curTfs();
+  if (!n) return;
+  if (!(p.t1 > 0) || !(p.t2 > 0)) { const k = Math.max(0, n - 120); p.t1 = D[k].t; p.t2 = D[n - 1].t; }
+  const ta = Math.min(p.t1, p.t2), tb = Math.max(p.t1, p.t2);
+  let i0 = idxAtT(D, ta), i1 = idxAtT(D, tb);
+  if (i1 < 0) { vpNote(ctx, pn, 'The fixed range is older than the loaded bars. Scroll left or pick a new range.'); return; }
+  i0 = Math.max(0, i0);
+  const t0 = Math.max(ta, D[i0].t), t1 = i1 + 1 < n ? D[i1 + 1].t : D[i1].t + tf;
+  const x0 = xOf(i0) - CH.s / 2, x1 = xOf(i1) + CH.s / 2;
+  if (vpPick.inst === inst) return;
+  vpRange(ctx, pn, inst, D[i0].t <= ta ? D[i0].t : t0, t1, x0, x1, p.place, i1);
+  // range markers
+  ctx.strokeStyle = alpha(COL.acc, 0.5); ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  for (const x of [x0, x1]) { ctx.beginPath(); ctx.moveTo(px(x) + 0.5, pn.y); ctx.lineTo(px(x) + 0.5, pn.y + pn.h); ctx.stroke(); }
+  ctx.setLineDash([]);
+}
+function aavpAnchor(D, p, tf) {
+  const n = D.length, last = D[n - 1].t;
+  let mode = p.anchor;
+  if (mode === 'auto') mode = tf < DAY ? 'session' : tf === DAY ? 'month' : tf <= 10 * DAY ? 'quarter' : tf <= 60 * DAY ? 'year' : 'decade';
+  if (mode === 'hh' || mode === 'll' || mode === 'hv') {
+    const len = Math.max(1, Math.round(p.len)), a = Math.max(0, n - len);
+    let k = a;
+    for (let i = a; i < n; i++) { const b = D[i], c = D[k]; if (mode === 'hh' ? b.h > c.h : mode === 'll' ? b.l < c.l : b.v > c.v) k = i; }
+    return { t: D[k].t, mode };
+  }
+  const day = Math.floor(last / DAY), [y, m] = civil(day);
+  let t;
+  if (mode === 'session') t = day * DAY;
+  else if (mode === 'week') t = mondayOf(last);
+  else if (mode === 'month') t = daysFrom(y, m, 1) * DAY;
+  else if (mode === 'quarter') t = daysFrom(y, m - ((m - 1) % 3), 1) * DAY;
+  else if (mode === 'year') t = yStartT(y);
+  else if (mode === 'decade') t = yStartT(y - (((y % 10) + 10) % 10));
+  else if (mode === 'century') t = yStartT(y - (((y % 100) + 100) % 100));
+  else return { t: NaN, mode };
+  return { t, mode };
+}
+function vpAnchored(ctx, pn, inst) {
+  const D = CH.D, n = D.length, p = inst.p, tf = curTfs();
+  if (!n) return;
+  const an = aavpAnchor(D, p, tf);
+  if (!(an.t === an.t)) { vpNote(ctx, pn, 'Crypto has no earnings, dividends or splits, so this anchor has no data.'); return; }
+  let i0 = idxAtT(D, an.t);
+  if (i0 < 0 || D[i0].t < an.t) i0 = Math.min(n - 1, i0 + 1);
+  vpRange(ctx, pn, inst, an.t, vpChartEnd(), xOf(i0) - CH.s / 2, xOf(n - 1) + CH.s / 2, p.place, n - 1);
+}
+
+// ----- fixed range: tap two bars on the chart -----
+const vpPick = { inst: null, step: 0, t1: 0 };
+function vpPickStart(inst) {
+  vpPick.inst = inst; vpPick.step = 0;
+  hint('Fixed range volume profile: tap the first bar of the range (Esc cancels)');
+  draw();
+}
+function vpPickAt(i) {
+  const D = CH.D, inst = vpPick.inst;
+  if (!inst || !D.length) { vpPick.inst = null; hint(null); return; }
+  const t = D[clamp(i, 0, D.length - 1)].t;
+  if (vpPick.step === 0) { vpPick.t1 = t; vpPick.step = 1; hint('Now tap the last bar of the range'); return; }
+  pushHist();
+  inst.p.t1 = Math.min(vpPick.t1, t); inst.p.t2 = Math.max(vpPick.t1, t); inst._c = null;
+  vpPick.inst = null; hint(null);
+  draw(); saveSoon();
+}
+
+// ----- TPO (market profile) -----
+const TPO_LET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+// TradingView's automatic row size: from the last 300 bars up to the rightmost visible bar, about 80 rows,
+// rounded to a step of 5 ticks (50 above 100 ticks, 500 above 1000, and so on)
+function tpoAutoTicks(D, tick) {
+  const i1 = clamp(Math.floor(iOf(plotW())), 0, D.length - 1), i0 = Math.max(0, i1 - 299);
+  let hi = -Infinity, lo = Infinity;
+  for (let i = i0; i <= i1; i++) { if (D[i].h > hi) hi = D[i].h; if (D[i].l < lo) lo = D[i].l; }
+  const rt = (hi - lo) / tick / 80;
+  if (!(rt > 0)) return 1;
+  let inc = 5;
+  while (rt >= inc * 20) inc *= 10;
+  return Math.max(1, Math.round(rt / inc) * inc);
+}
+function tpoBuild(L, a, b, rowH, pct, blk, tEnd, ib) {
+  const bl = [];
+  let hi = -Infinity, lo = Infinity;
+  for (let k = a; k < b; k++) { const x = L[k]; if (x.t >= tEnd) break; bl.push(x); if (x.h > hi) hi = x.h; if (x.l < lo) lo = x.l; }
+  if (!bl.length) return null;
+  const rowOf = (pr) => Math.floor(pr / rowH + 1e-7), r0 = rowOf(lo), r1 = rowOf(hi), n = r1 - r0 + 1;
+  if (n > 3000) return null;
+  const rows = Array.from({ length: n }, () => []), t0 = bl[0].t;
+  let ibHi = -Infinity, ibLo = Infinity;
+  for (const x of bl) {
+    const li = Math.floor((x.t - t0) / blk);
+    for (let k = rowOf(x.l) - r0; k <= rowOf(x.h) - r0; k++) rows[k].push(li);
+    if (li < ib) { if (x.h > ibHi) ibHi = x.h; if (x.l < ibLo) ibLo = x.l; }
+  }
+  const cnt = rows.map((r) => r.length), va = vpVA(cnt, pct, true);
+  if (!va) return null;
+  return { r0, n, rowH, rows, cnt, ...va, open: bl[0].o, close: bl[bl.length - 1].c, hi, lo, ibHi, ibLo, nb: Math.floor((bl[bl.length - 1].t - t0) / blk) + 1 };
+}
+function tpoColor(inst, li) {
+  const k = li % 52, upper = k < 26, f = (k % 26) / 25;
+  const a = rgbaOf(inst.c[upper ? 0 : 2]), b = rgbaOf(inst.c[upper ? 1 : 3]);
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+function tpoDraw(ctx, pn, inst, kind) {
+  const D = CH.D, n = D.length, p = inst.p, tf = curTfs();
+  if (!n) return;
+  const sym = curSym(), tick = vpTickOf(sym), blk = +p.blk || 1800, tEnd = vpChartEnd();
+  if (kind === 'stpo' && (p.ses === 'pre' || p.ses === 'post')) { vpNote(ctx, pn, 'This market trades around the clock, so it has no ' + (p.ses === 'pre' ? 'pre-market' : 'post-market') + ' session.'); return; }
+  const keyOf = kind === 'stpo' ? vpSesKey(p) : vpPerKey(p.perN, p.perU, tf);
+  const src = ltfGet(blk, Math.floor(D[Math.max(0, CH.i0 - 1)].t / DAY) * DAY - DAY);
+  if (!src.bars.length) { vpNote(ctx, pn, src.err ? 'Binance did not answer, trying again' : 'Loading data from Binance…'); return; }
+  // row size: automatic (worked out once per symbol and timeframe) or the ticks the user typed
+  const ak = sym.s + '|' + tf + '|' + tick;
+  if (!inst._tpoAuto || inst._tpoAuto.k !== ak) inst._tpoAuto = { k: ak, v: tpoAutoTicks(D, tick) };
+  const tpr = p.rowMode === 'manual' ? Math.max(1, Math.round(p.tpr)) : inst._tpoAuto.v;
+  inst.p.tprAuto = inst._tpoAuto.v;
+  const rowH = tpr * tick, L = src.bars, groups = vpGroups(D, L, keyOf);
+  const sig0 = [kind, blk, tpr, p.va, p.perN, p.perU, p.ses, p.sesT, p.sesZ, tick, src.src, p.ib].join('|');
+  if (!inst._c || inst._c.sig !== sig0) inst._c = { sig: sig0, map: new Map() };
+  const cache = inst._c.map, cw = (blk / tf) * CH.s, rowPx = Math.abs(yOf(pn, 0) - yOf(pn, rowH));
+  const letters = p.letters && cw >= 7 && rowPx >= 9, fontPx = clamp(Math.min(rowPx, cw) * 0.9, 7, 12);
+  const outA = clamp(p.outOp / 100, 0, 1);
+  for (let k = groups.length - 1; k >= 0; k--) {
+    const g = groups[k];
+    if (g.a < 0 || g.i1 < CH.i0 - 2) { if (g.i1 < CH.i0 - 2) break; continue; }
+    if (g.i0 > CH.i1 + 1) continue;
+    const sig = vpSig(L, g.a, g.b);
+    let T = cache.get(g.key);
+    if (!T || T.sig !== sig) { T = tpoBuild(L, g.a, g.b, rowH, p.va, blk, tEnd, Math.max(1, Math.round(p.ibN))); if (T) { T.sig = sig; T.vp = null; cache.set(g.key, T); } }
+    if (!T) continue;
+    const x0 = xOf(g.i0) - CH.s / 2, x1 = xOf(g.i1) + CH.s / 2;
+    const yRow = (r) => [yOf(pn, (T.r0 + r + 1) * rowH), yOf(pn, (T.r0 + r) * rowH)];
+    // blocks / letters
+    ctx.font = `600 ${fontPx}px ui-monospace, Menlo, Consolas, monospace`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (let r = 0; r < T.n; r++) {
+      const [yt, yb] = yRow(r);
+      if (yb < pn.y || yt > pn.y + pn.h) continue;
+      const inVA = r >= T.val && r <= T.vah, a = inVA ? 1 : outA, gap = yb - yt > 3 ? 1 : 0;
+      const list = T.rows[r];
+      for (let j = 0; j < list.length; j++) {
+        const li = list[j], cx = x0 + (p.expand ? li : j) * cw;
+        if (cx > plotW() || cx + cw < 0) continue;
+        const [cr, cg, cb2] = tpoColor(inst, li);
+        if (letters) { ctx.fillStyle = rgbaStr(cr, cg, cb2, a); ctx.fillText(TPO_LET[li % 52], cx + cw / 2, (yt + yb) / 2); }
+        else if (p.blocks) { ctx.fillStyle = rgbaStr(cr, cg, cb2, a * 0.85); ctx.fillRect(cx, yt + gap / 2, Math.max(1 / CH.dpr, cw - (cw > 3 ? 1 : 0)), Math.max(1 / CH.dpr, yb - yt - gap)); }
+      }
+    }
+    ctx.textAlign = 'left';
+    const widest = p.expand ? T.nb : Math.max(...T.cnt), xr = x0 + widest * cw;
+    const lab = (txt, y, col) => { ctx.font = FONTB; ctx.fillStyle = col; ctx.textBaseline = 'middle'; ctx.fillText(txt, xr + 6, y); };
+    const midY = (r) => { const [yt, yb] = yRow(r); return (yt + yb) / 2; };
+    if (p.showPoc) {
+      const [yt, yb] = yRow(T.poc);
+      ctx.strokeStyle = vpCol(inst.c, 4); ctx.lineWidth = 1.2; ctx.strokeRect(px(x0) + 0.5, yt, Math.max(2, xr - x0), yb - yt);
+      if (p.pocExt === 'right') vpLine(ctx, xr, vpCross((T.r0 + T.poc + 0.5) * rowH, g.i1 + 1), (yt + yb) / 2, vpCol(inst.c, 4), 1, [4, 3]);
+      lab('POC', (yt + yb) / 2, vpCol(inst.c, 4));
+    }
+    if (p.showVah) { const y = yRow(T.vah)[0]; vpLine(ctx, x0, xr, y, vpCol(inst.c, 5), 1); lab('VAH', y, vpCol(inst.c, 5)); }
+    if (p.showValL) { const y = yRow(T.val)[1]; vpLine(ctx, x0, xr, y, vpCol(inst.c, 5), 1); lab('VAL', y, vpCol(inst.c, 5)); }
+    if (p.poor) {
+      if (T.cnt[T.n - 1] >= 2) { const y = yRow(T.n - 1)[0]; vpLine(ctx, x0, xr, y, vpCol(inst.c, 6), 1, [2, 2]); lab('Poor high', y, vpCol(inst.c, 6)); }
+      if (T.cnt[0] >= 2) { const y = yRow(0)[1]; vpLine(ctx, x0, xr, y, vpCol(inst.c, 6), 1, [2, 2]); lab('Poor low', y, vpCol(inst.c, 6)); }
+    }
+    if (p.single) {
+      ctx.fillStyle = vpCol(inst.c, 7);
+      for (let r = 1; r < T.n - 1; r++) if (T.cnt[r] === 1) { const [yt, yb] = yRow(r); ctx.fillRect(x0 - 4, yt, 3, Math.max(1, yb - yt)); }
+    }
+    if (p.mid) { const y = yOf(pn, (T.hi + T.lo) / 2); lab('Mid', y, COL.mute); }
+    if (p.oc) {
+      const yo = yOf(pn, T.open), yc = yOf(pn, T.close);
+      ctx.fillStyle = COL.ink; ctx.beginPath(); ctx.moveTo(x0 - 7, yo - 4); ctx.lineTo(x0 - 1, yo); ctx.lineTo(x0 - 7, yo + 4); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(xr + 1, yc); ctx.lineTo(xr + 7, yc - 4); ctx.lineTo(xr + 7, yc + 4); ctx.fill();
+    }
+    if (p.ibr && T.ibHi > -Infinity) { ctx.strokeStyle = vpCol(inst.c, 8); ctx.lineWidth = 2; const xa = px(x0) - 2; ctx.beginPath(); ctx.moveTo(xa, yOf(pn, T.ibHi)); ctx.lineTo(xa, yOf(pn, T.ibLo)); ctx.stroke(); }
+    // optional volume profile on the same rows, from the block-size data
+    if (p.showVP) {
+      if (!T.vp) {
+        const g2 = { lo: T.r0 * rowH, step: rowH, n: T.n }, up = new Float64Array(T.n), dn = new Float64Array(T.n);
+        vpFill(L, g.a, g.b, g2, up, dn, tEnd);
+        const tot = up.map((x, i) => x + dn[i]), va = vpVA(tot, p.va, false);
+        T.vp = va ? { g: g2, up, dn, tot, mx: Math.max(...tot), md: 0, ...va, pocP: g2.lo + (va.poc + 0.5) * rowH, vahP: g2.lo + (va.vah + 1) * rowH, valP: g2.lo + va.val * rowH } : null;
+      }
+      if (T.vp) {
+        const v = T.vp, W = (x1 - x0) * 0.3, right = p.vpPlace !== 'left';
+        for (let r = 0; r < T.n; r++) {
+          const [yt, yb] = yRow(r), len = W * v.tot[r] / v.mx;
+          if (!(len > 0)) continue;
+          ctx.fillStyle = vpCol(inst.c, r >= v.val && r <= v.vah ? 10 : 9);
+          ctx.fillRect(right ? x1 - len : x0, yt + (yb - yt > 3 ? 0.5 : 0), len, Math.max(1 / CH.dpr, yb - yt - (yb - yt > 3 ? 1 : 0)));
+        }
+        if (p.vpPoc) vpLine(ctx, right ? x1 - W : x0, right ? x1 : x0 + W, yOf(pn, v.pocP), vpCol(inst.c, 11), 1);
+      }
+    }
+  }
+  if (src.src === 'approx') vpNote(ctx, pn, 'Built from the chart’s own bars (no lower-timeframe data for this symbol)');
+}
+
+// ----- the indicators -----
+const VP_COLS = ['rgba(33,150,243,0.3)', 'rgba(251,192,45,0.3)', 'rgba(33,150,243,0.7)', 'rgba(251,192,45,0.7)', 'rgba(255,0,0,1)', 'rgba(255,0,0,1)', 'rgba(33,150,243,1)', 'rgba(33,150,243,1)', 'rgba(120,123,134,1)', 'rgba(33,150,243,0)'];
+const VP_ROWS = [['layout', 'Rows Layout', 'rows', 0, 0, { t: 'sel', o: [['rows', 'Number Of Rows'], ['ticks', 'Ticks Per Row']] }], ['size', 'Row Size', 24, 1, 1000000]];
+const VP_VOL = [['vol', 'Volume', 'ud', 0, 0, { t: 'sel', o: [['ud', 'Up/Down'], ['tot', 'Total'], ['delta', 'Delta']] }], ['va', 'Value Area Volume', 70, 0, 100]];
+const VP_EXT = [['extPoc', 'Extend POC Right', false], ['extVah', 'Extend VAH Right', false], ['extVal', 'Extend VAL Right', false]];
+const VP_SES = [['ses', 'Sessions', 'all', 0, 0, { t: 'sel', o: [['all', 'All'], ['each', 'Each (pre-market, market, post-market)'], ['pre', 'Pre-market'], ['mkt', 'Market'], ['post', 'Post-market'], ['custom', 'Custom']] }],
+  ['sesT', 'Custom session (HHMM-HHMM)', '0000-0000', 0, 0, { t: 'text' }], ['sesZ', 'Custom session time zone', 'utc', 0, 0, { t: 'sel', o: [['utc', 'UTC (Binance)'], ['chart', 'Chart time zone']] }]];
+const vpStyle = (w, place, box) => [
+  ['showVP', 'Volume Profile', true, 0, 0, { t: 'bool', g: 'st' }],
+  ['showValues', 'Values', false, 0, 0, { t: 'bool', g: 'st' }], ['_c8', 'Values text', '', 0, 0, { t: 'col', ci: 8, g: 'st' }],
+  ['width', 'Width (% of the box)', w, 1, 100, { g: 'st' }],
+  ['place', 'Placement', place, 0, 0, { t: 'sel', g: 'st', o: [['left', 'Left'], ['right', 'Right']] }],
+  ['_c0', 'Up Volume', '', 0, 0, { t: 'col', ci: 0, g: 'st' }], ['_c1', 'Down Volume', '', 0, 0, { t: 'col', ci: 1, g: 'st' }],
+  ['_c2', 'Value Area Up', '', 0, 0, { t: 'col', ci: 2, g: 'st' }], ['_c3', 'Value Area Down', '', 0, 0, { t: 'col', ci: 3, g: 'st' }],
+  ['_h1', 'Levels', '', 0, 0, { t: 'hdr', g: 'st' }],
+  ['showPoc', 'POC', true, 0, 0, { t: 'bool', g: 'st' }], ['_c4', 'POC colour', '', 0, 0, { t: 'col', ci: 4, g: 'st' }],
+  ['showDevPoc', 'Developing POC', false, 0, 0, { t: 'bool', g: 'st' }], ['_c5', 'Developing POC colour', '', 0, 0, { t: 'col', ci: 5, g: 'st' }],
+  ['showVah', 'VAH', false, 0, 0, { t: 'bool', g: 'st' }], ['showValL', 'VAL', false, 0, 0, { t: 'bool', g: 'st' }], ['_c6', 'VAH and VAL colour', '', 0, 0, { t: 'col', ci: 6, g: 'st' }],
+  ['showDevVa', 'Developing VA', false, 0, 0, { t: 'bool', g: 'st' }], ['_c7', 'Developing VA colour', '', 0, 0, { t: 'col', ci: 7, g: 'st' }],
+  ['lw', 'Line width', 1, 0, 0, { t: 'sel', g: 'st', o: [[1, '1'], [2, '2'], [3, '3'], [4, '4']] }],
+].concat(box ? [['_c9', 'Histogram Box', '', 0, 0, { t: 'col', ci: 9, g: 'st' }]] : []);
+const vpNoDev = (arr) => arr.filter((x) => x[0] !== 'showDevPoc' && x[0] !== 'showDevVa' && x[0] !== '_c5' && x[0] !== '_c7');
+const vpOut = () => ({ vals: [], sv: [] });
+const vpTitleOf = (sh, f) => (inst) => sh + ' ' + f(inst.p);
+const VOL_LBL = { ud: 'Up/Down', tot: 'Total', delta: 'Delta' };
+const TPO_COLS = ['rgba(41,98,255,1)', 'rgba(0,188,212,1)', 'rgba(224,64,251,1)', 'rgba(255,82,82,1)', 'rgba(255,193,7,1)', 'rgba(33,150,243,1)', 'rgba(255,152,0,1)', 'rgba(156,39,176,1)', 'rgba(41,98,255,1)', 'rgba(120,123,134,0.35)', 'rgba(41,98,255,0.45)', 'rgba(255,0,0,1)'];
+const TPO_BLK = [[300, '5 minutes'], [600, '10 minutes'], [900, '15 minutes'], [1800, '30 minutes'], [3600, '1 hour'], [7200, '2 hours'], [14400, '4 hours']];
+const tpoIn = (ses) => (ses ? VP_SES : [['perN', 'Period', 1, 1, 100], ['perU', 'Period unit', 'day', 0, 0, { t: 'sel', o: [['day', 'Days'], ['week', 'Weeks'], ['month', 'Months']] }]]).concat([
+  ['blk', 'Block size', 1800, 0, 0, { t: 'sel', o: TPO_BLK }],
+  ['rowMode', 'Row size', 'auto', 0, 0, { t: 'sel', o: [['auto', 'Auto'], ['manual', 'Manual']] }],
+  ['tpr', 'Ticks per row (manual)', 5, 1, 1000000], ['_i1', (inst) => `Automatic row size for this chart: ${inst.p.tprAuto || '—'} ticks per row.`, '', 0, 0, { t: 'info' }],
+  ['va', 'Value area percentage', 70, 1, 100],
+  ['_c0', 'Gradient A–Z: first', '', 0, 0, { t: 'col', ci: 0, g: 'st' }], ['_c1', 'Gradient A–Z: last', '', 0, 0, { t: 'col', ci: 1, g: 'st' }],
+  ['_c2', 'Gradient a–z: first', '', 0, 0, { t: 'col', ci: 2, g: 'st' }], ['_c3', 'Gradient a–z: last', '', 0, 0, { t: 'col', ci: 3, g: 'st' }],
+  ['blocks', 'Blocks', true, 0, 0, { t: 'bool', g: 'st' }], ['letters', 'Letters', true, 0, 0, { t: 'bool', g: 'st' }],
+  ['outOp', 'Opacity outside VA (%)', 40, 0, 100, { g: 'st' }], ['expand', 'Expand blocks', false, 0, 0, { t: 'bool', g: 'st' }],
+  ['showPoc', 'POC', true, 0, 0, { t: 'bool', g: 'st' }], ['pocExt', 'Extend POC', 'none', 0, 0, { t: 'sel', g: 'st', o: [['none', 'No'], ['right', 'Right']] }], ['_c4', 'POC colour', '', 0, 0, { t: 'col', ci: 4, g: 'st' }],
+  ['showVah', 'VAH', true, 0, 0, { t: 'bool', g: 'st' }], ['showValL', 'VAL', true, 0, 0, { t: 'bool', g: 'st' }], ['_c5', 'VAH and VAL colour', '', 0, 0, { t: 'col', ci: 5, g: 'st' }],
+  ['poor', 'Poor high and poor low', true, 0, 0, { t: 'bool', g: 'st' }], ['_c6', 'Poor high and low colour', '', 0, 0, { t: 'col', ci: 6, g: 'st' }],
+  ['single', 'Single prints', true, 0, 0, { t: 'bool', g: 'st' }], ['_c7', 'Single prints colour', '', 0, 0, { t: 'col', ci: 7, g: 'st' }],
+  ['mid', 'TPO midpoint', false, 0, 0, { t: 'bool', g: 'st' }], ['oc', 'Open and close', true, 0, 0, { t: 'bool', g: 'st' }],
+  ['ibr', 'Initial balance range', true, 0, 0, { t: 'bool', g: 'st' }], ['ibN', 'Initial balance blocks', 2, 1, 52, { g: 'st' }], ['_c8', 'Initial balance colour', '', 0, 0, { t: 'col', ci: 8, g: 'st' }],
+  ['_h2', 'Volume profile', '', 0, 0, { t: 'hdr', g: 'st' }], ['showVP', 'Show volume profile', false, 0, 0, { t: 'bool', g: 'st' }],
+  ['vpPlace', 'Placement', 'right', 0, 0, { t: 'sel', g: 'st', o: [['left', 'Left'], ['right', 'Right']] }],
+  ['_c9', 'Volume', '', 0, 0, { t: 'col', ci: 9, g: 'st' }], ['_c10', 'Value area', '', 0, 0, { t: 'col', ci: 10, g: 'st' }],
+  ['vpPoc', 'Volume POC', true, 0, 0, { t: 'bool', g: 'st' }], ['_c11', 'Volume POC colour', '', 0, 0, { t: 'col', ci: 11, g: 'st' }],
+]);
+const blkLbl = (s) => (s >= 3600 ? s / 3600 + 'h' : s / 60 + 'm');
+Object.assign(IND, {
+  tpo: { n: 'Time Price Opportunity', sh: 'TPO', ov: true, cat: 'Profiles', ext: true, vp: true, col: TPO_COLS.slice(), plots: [], in: tpoIn(false), out: vpOut,
+    draw: (ctx, pn, inst) => tpoDraw(ctx, pn, inst, 'tpo'), title: vpTitleOf('TPO', (p) => `${p.perN}${p.perU[0].toUpperCase()} ${blkLbl(p.blk)} ${p.va}`) },
+  stpo: { n: 'Session Time Price Opportunity', sh: 'STPO', ov: true, cat: 'Profiles', ext: true, vp: true, col: TPO_COLS.slice(), plots: [], in: tpoIn(true), out: vpOut,
+    draw: (ctx, pn, inst) => tpoDraw(ctx, pn, inst, 'stpo'), title: vpTitleOf('STPO', (p) => `${blkLbl(p.blk)} ${p.va}`) },
+  aavp: { n: 'Auto Anchored Volume Profile', sh: 'AAVP', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: [['anchor', 'Anchor Period', 'auto', 0, 0, { t: 'sel', o: [['auto', 'Auto'], ['hh', 'Highest High'], ['ll', 'Lowest Low'], ['hv', 'Highest Volume'], ['session', 'Session'], ['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year'], ['decade', 'Decade'], ['century', 'Century'], ['earnings', 'Earnings'], ['dividends', 'Dividends'], ['splits', 'Splits']] }],
+      ['len', 'Length', 20, 1, 5000]].concat(VP_ROWS, VP_VOL, VP_EXT, vpNoDev(vpStyle(30, 'left', true))),
+    out: vpOut, draw: vpAnchored, title: vpTitleOf('AAVP', (p) => `${p.anchor === 'auto' ? 'Auto' : p.anchor} ${p.size} ${VOL_LBL[p.vol]} ${p.va}`) },
+  frvp: { n: 'Fixed Range Volume Profile', sh: 'FRVP', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: [['t1', 'Start', 0, 0, 0, { t: 'dt' }], ['t2', 'End', 0, 0, 0, { t: 'dt' }]].concat(VP_ROWS, VP_VOL, VP_EXT, vpNoDev(vpStyle(30, 'left', true))),
+    out: vpOut, draw: vpFixed, setBtn: 'Pick range on chart', setAct: vpPickStart, onAdd: vpPickStart,
+    title: vpTitleOf('FRVP', (p) => `${p.size} ${VOL_LBL[p.vol]} ${p.va}`) },
+  pvp: { n: 'Periodic Volume Profile', sh: 'PVP', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: [['perN', 'Period', 1, 1, 10000], ['perU', 'Period unit', 'day', 0, 0, { t: 'sel', o: [['bar', 'Bar'], ['min', 'Minute'], ['hour', 'Hour'], ['day', 'Day'], ['week', 'Week'], ['month', 'Month']] }]].concat(VP_ROWS, VP_VOL, VP_EXT, vpStyle(70, 'left', true)),
+    out: vpOut, draw: (ctx, pn, inst) => vpSessions(ctx, pn, inst, 'pvp'), title: vpTitleOf('PVP', (p) => `${p.perN}${{ bar: ' bars', min: 'm', hour: 'h', day: 'D', week: 'W', month: 'M' }[p.perU]} ${p.size} ${VOL_LBL[p.vol]} ${p.va}`) },
+  svp: { n: 'Session Volume Profile', sh: 'SVP', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: VP_SES.concat(VP_ROWS, VP_VOL, VP_EXT, vpStyle(70, 'left', true)),
+    out: vpOut, draw: (ctx, pn, inst) => vpSessions(ctx, pn, inst, 'svp'), title: vpTitleOf('SVP', (p) => `${p.ses === 'all' ? 'All' : p.ses} ${p.size} ${VOL_LBL[p.vol]} ${p.va}`) },
+  svphd: { n: 'Session Volume Profile HD', sh: 'SVP HD', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: VP_SES.concat(VP_VOL, VP_EXT, vpStyle(70, 'left', true)),
+    out: vpOut, draw: (ctx, pn, inst) => vpSessions(ctx, pn, inst, 'svphd'), title: vpTitleOf('SVP HD', (p) => `${p.ses === 'all' ? 'All' : p.ses} ${VOL_LBL[p.vol]} ${p.va}`) },
+  vrvp: { n: 'Visible Range Volume Profile', sh: 'VRVP', ov: true, cat: 'Profiles', ext: true, vp: true, col: VP_COLS.slice(), plots: [],
+    in: VP_ROWS.concat(VP_VOL, vpNoDev(vpStyle(30, 'right', false))),
+    out: vpOut, draw: vpVisible, title: vpTitleOf('VRVP', (p) => `${p.size} ${VOL_LBL[p.vol]} ${p.va}`) },
+});
+
+// ---- lay.js ----
+// ===== chart layouts: 1 to 4 charts on one screen, like TradingView's layout picker =====
+// The first cell is this chart. Every other cell is another copy of the app in a frame, with its own
+// symbol, interval, indicators and Binance feed. Symbol, interval and crosshair can be kept in sync.
+const LAYS = [
+  ['1', [[[0, 0, 1, 1]]]],
+  ['2', [[[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], [[0, 0, 1, 0.5], [0, 0.5, 1, 0.5]]]],
+  ['3', [
+    [[0, 0, 1 / 3, 1], [1 / 3, 0, 1 / 3, 1], [2 / 3, 0, 1 / 3, 1]],
+    [[0, 0, 1, 1 / 3], [0, 1 / 3, 1, 1 / 3], [0, 2 / 3, 1, 1 / 3]],
+    [[0, 0, 0.5, 1], [0.5, 0, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    [[0, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0, 0.5, 1]],
+    [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 1, 0.5]],
+    [[0, 0, 1, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+  ]],
+  ['4', [
+    [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    [[0, 0, 1, 0.25], [0, 0.25, 1, 0.25], [0, 0.5, 1, 0.25], [0, 0.75, 1, 0.25]],
+    [[0, 0, 0.25, 1], [0.25, 0, 0.25, 1], [0.5, 0, 0.25, 1], [0.75, 0, 0.25, 1]],
+    [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1 / 3], [0.5, 1 / 3, 0.5, 1 / 3], [0.5, 2 / 3, 0.5, 1 / 3]],
+    [[0, 0, 0.5, 1 / 3], [0, 1 / 3, 0.5, 1 / 3], [0, 2 / 3, 0.5, 1 / 3], [0.5, 0, 0.5, 1]],
+    [[0, 0, 1, 0.5], [0, 0.5, 1 / 3, 0.5], [1 / 3, 0.5, 1 / 3, 0.5], [2 / 3, 0.5, 1 / 3, 0.5]],
+    [[0, 0, 1 / 3, 0.5], [1 / 3, 0, 1 / 3, 0.5], [2 / 3, 0, 1 / 3, 0.5], [0, 0.5, 1, 0.5]],
+    [[0, 0, 0.25, 1], [0.25, 0, 0.25, 1], [0.5, 0, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+    [[0, 0, 0.5, 0.5], [0, 0.5, 0.5, 0.5], [0.5, 0, 0.25, 1], [0.75, 0, 0.25, 1]],
+    [[0, 0, 0.5, 0.5], [0.5, 0, 0.5, 0.5], [0, 0.5, 1, 0.25], [0, 0.75, 1, 0.25]],
+  ]],
+];
+const layCells = (k) => { const [g, v] = String(k || '1-0').split('-'), grp = LAYS.find((x) => x[0] === g); return (grp && grp[1][+v || 0]) || LAYS[0][1][0]; };
+const LAY = { xs: null, sent: undefined, quiet: false, frames: [] };
+if (PANE) document.documentElement.classList.add('child');
+function laySvg(cells) {
+  return `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" style="fill:none">${cells.map(([x, y, w, h]) => `<rect x="${(3 + x * 18).toFixed(2)}" y="${(4 + y * 16).toFixed(2)}" width="${(w * 18).toFixed(2)}" height="${(h * 16).toFixed(2)}" rx="1" stroke="currentColor" stroke-width="1.5"/>`).join('')}</svg>`;
+}
+function layState() { if (!state.lay) state.lay = { k: '1-0', sym: false, tf: false, cross: true }; return state.lay; }
+function layDialog() {
+  const L = layState();
+  const body = `<div class="laySync"><button class="btn" id="laySyncB" aria-expanded="false">Sync in layout ${svg('chev')}</button>
+    <div id="laySyncM" hidden><label class="chk"><input type="checkbox" data-sy="sym" ${L.sym ? 'checked' : ''}> Symbol</label><label class="chk"><input type="checkbox" data-sy="tf" ${L.tf ? 'checked' : ''}> Interval</label><label class="chk"><input type="checkbox" data-sy="cross" ${L.cross ? 'checked' : ''}> Crosshair</label></div></div>` +
+    LAYS.map(([g, list]) => `<div class="cat" style="padding-left:0">${g}</div><div class="layG">${list.map((cells, v) => `<button class="layT${L.k === g + '-' + v ? ' on' : ''}" data-lk="${g}-${v}" title="${g === '1' ? '1 chart' : g + ' charts'}" aria-label="${g === '1' ? '1 chart' : g + ' charts, layout ' + (v + 1)}">${laySvg(cells)}</button>`).join('')}</div>`).join('');
+  const d = openDlg('Layout', body);
+  $('#laySyncB', d).onclick = () => { const m = $('#laySyncM', d); m.hidden = !m.hidden; $('#laySyncB', d).setAttribute('aria-expanded', String(!m.hidden)); };
+  for (const c of $$('[data-sy]', d)) c.onchange = () => { L[c.dataset.sy] = c.checked; saveSoon(); if (c.dataset.sy !== 'cross' && c.checked) layPushAll(); if (c.dataset.sy === 'cross' && !c.checked) layBroadcast({ cd: 'x', t: null }); };
+  d.querySelector('.db').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lk]'); if (!b) return;
+    L.k = b.dataset.lk; saveSoon(); applyLayout();
+    for (const x of $$('.layT', d)) x.classList.toggle('on', x === b);
+    if (isPhone()) closeDlg();
+  });
+}
+function layUrl(k) {
+  const q = `pane=${k}&sym=${encodeURIComponent(state.sym)}&tf=${encodeURIComponent(state.tf)}`;
+  return location.pathname + '?' + q;
+}
+function applyLayout() {
+  if (PANE) return;
+  const box = $('#lay'), cells = layCells(layState().k), b = $('#layB');
+  if (b) b.innerHTML = laySvg(cells);
+  const place = (el, [x, y, w, h]) => {
+    el.style.left = (x * 100) + '%'; el.style.top = (y * 100) + '%';
+    el.style.width = `calc(${w * 100}% - ${x + w < 0.999 ? 1 : 0}px)`; el.style.height = `calc(${h * 100}% - ${y + h < 0.999 ? 1 : 0}px)`;
+  };
+  LAY.frames = LAY.frames.filter((f) => { if (+f.dataset.k >= cells.length) { f.remove(); return false; } return true; });
+  if (cells.length === 1) { box.classList.remove('multi'); for (const p of ['left', 'top', 'width', 'height']) wrap.style[p] = ''; return; }
+  box.classList.add('multi');
+  place(wrap, cells[0]);
+  for (let k = 1; k < cells.length; k++) {
+    let f = LAY.frames.find((x) => +x.dataset.k === k);
+    if (!f) {
+      f = document.createElement('iframe');
+      f.className = 'layF'; f.dataset.k = k; f.title = 'Chart ' + (k + 1);
+      f.setAttribute('allow', 'clipboard-write; fullscreen');
+      f.src = layUrl(k);
+      box.appendChild(f); LAY.frames.push(f);
+    }
+    place(f, cells[k]);
+  }
+}
+function layBroadcast(msg, except) {
+  for (const f of LAY.frames) if (f !== except && f.contentWindow) try { f.contentWindow.postMessage(msg, '*'); } catch (_) { /* frame gone */ }
+}
+function layPushAll() { const L = layState(); layBroadcast({ cd: 'set', sym: L.sym ? state.sym : undefined, tf: L.tf ? state.tf : undefined }); }
+// called after this chart's symbol or interval changes
+function layOnChange() {
+  if (LAY.quiet) return;
+  if (PANE) { try { parent.postMessage({ cd: 'pane', pane: PANE, sym: state.sym, tf: state.tf }, '*'); } catch (_) { /* no parent */ } return; }
+  const L = layState();
+  if (LAY.frames.length && (L.sym || L.tf)) layPushAll();
+}
+async function layApplySet(m) {
+  LAY.quiet = true;
+  try {
+    if (m.sym && m.sym !== state.sym) {
+      if (!symOf(m.sym) && FEED === 'live') { const x = parseId(m.sym); if (x.m === 'spot') await ensureSpot([x.s]); }
+      if (symOf(m.sym)) await setSymbol(m.sym);
+    }
+    if (m.tf && m.tf !== state.tf && TFS.find((t) => t.k === m.tf)) setTF(m.tf);
+  } finally { LAY.quiet = false; }
+}
+addEventListener('message', (e) => {
+  const m = e.data;
+  if (!m || typeof m !== 'object' || !m.cd) return;
+  if (PANE) {
+    if (e.source !== parent) return;
+    if (m.cd === 'set') layApplySet(m);
+    else if (m.cd === 'x') { LAY.xs = m.t; drawTopSoon(); }
+    return;
+  }
+  const f = LAY.frames.find((x) => x.contentWindow === e.source);
+  if (!f) return;
+  const L = layState();
+  if (m.cd === 'pane') {
+    if ((L.sym && m.sym && m.sym !== state.sym) || (L.tf && m.tf && m.tf !== state.tf)) {
+      layApplySet({ sym: L.sym ? m.sym : undefined, tf: L.tf ? m.tf : undefined }).then(() => layBroadcast({ cd: 'set', sym: L.sym ? m.sym : undefined, tf: L.tf ? m.tf : undefined }, f));
+    }
+  } else if (m.cd === 'x' && L.cross) { LAY.xs = m.t; drawTopSoon(); layBroadcast(m, f); }
+});
+// crosshair: share the time under this chart's crosshair, and show the others' as a line
+function layCross(ctx, h) {
+  const on = PANE || (LAY.frames.length && layState().cross);
+  if (!on) return;
+  let t = null;
+  if (h && CH.D.length && h.x < plotW()) t = tOfIdx(Math.round(iOf(h.x)));
+  if (t !== LAY.sent) {
+    LAY.sent = t;
+    if (PANE) { try { parent.postMessage({ cd: 'x', t }, '*'); } catch (_) { /* no parent */ } } else layBroadcast({ cd: 'x', t });
+  }
+  if (h || LAY.xs === null || LAY.xs === undefined || !CH.D.length) return;
+  const i = Math.floor(idxOfT(LAY.xs) + 1e-9);
+  if (i < 0 || i > CH.D.length + 500) return;
+  const x = px(xOf(i)) + 0.5 / CH.dpr;
+  if (x < 0 || x > plotW()) return;
+  ctx.strokeStyle = COL.cross; ctx.lineWidth = 1; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, plotH()); ctx.stroke(); ctx.setLineDash([]);
+}
+function layInit() {
+  if (PANE) return;
+  const b = $('#layB');
+  if (b) b.onclick = layDialog;
+  applyLayout();
+}
+
 // ---- ui1.js ----
 // ===== icons =====
 const IC = {
@@ -5861,9 +7393,9 @@ function fillIcons(root) { for (const el of $$('[data-i]', root || document)) if
 const TYPES = [{ k: 'bars', n: 'Bars' }, { k: 'candles', n: 'Candles' }, { k: 'hollow', n: 'Hollow candles' }, { k: 'ha', n: 'Heikin Ashi' }, { k: 'line', n: 'Line' }, { k: 'area', n: 'Area' }];
 
 // ===== state and saving =====
-const KEY = 'candledesk.v1', KEYCSV = 'candledesk.csv';
+const KEY = PANE ? 'candledesk.v1.pane' + PANE : 'candledesk.v1', KEYCSV = 'candledesk.csv';
 function defaults() {
-  return {
+  const d = {
     v: 1, sym: 'SOLUSDT', tf: '1h', type: 'candles', log: false, pct: false,
     inds: [newInd('sma', { p: { len: 20, src: 'close' } }), newInd('ema'), newInd('rsi')],
     paneH: {}, drawings: {}, alerts: [], alog: [],
@@ -5873,7 +7405,15 @@ function defaults() {
     strat: defaultStrat(), code: SCRIPT_EXAMPLES['Momentum oscillator'], scOv: false, scEdit: null,
     pine: { code: PINE_NEW_IND, edit: null }, pineLib: [], bpMax: false, btcPer: '5m', btcNum: false,
     side: 'watch', sideTab: 'watch', bp: false, bpTab: 'tester',
+    lay: { k: '1-0', sym: false, tf: false, cross: true },
   };
+  if (PANE) {
+    d.inds = []; d.side = null;
+    const s = urlArg('sym'), t = urlArg('tf');
+    if (s) { d.sym = s; d.lsym = s; }
+    if (t && TFS.find((x) => x.k === t)) d.tf = t;
+  }
+  return d;
 }
 let state = defaults();
 function serial() {
@@ -6029,14 +7569,14 @@ function loadData(keepView) {
 function setTF(k) {
   const sym = curSym();
   if (sym.csv && tfOf(k).s < tfOf(sym.tf).s) { toast('Interval not available', `This CSV file has ${tfLabel(sym.tf)} candles, so smaller intervals can't be shown.`); return; }
-  state.tf = k; loadData(false); saveSoon();
+  state.tf = k; loadData(false); saveSoon(); layOnChange();
 }
 function setSymbol(s) {
   const sym = symOf(s); if (!sym) return;
   if (!mk[s] && !sym.csv && !sym.live) initMarket(sym);
   state.sym = s; Draw.sel = null; Draw.cancel(); showSelBar();
   if (sym.csv) state.tf = sym.tf;
-  loadData(false); saveSoon();
+  loadData(false); saveSoon(); layOnChange();
 }
 function setType(k) { state.type = k; CH.HA = null; draw(); updTop(); updLegend(); saveSoon(); }
 
@@ -6148,7 +7688,8 @@ function updLegend() {
     const out = indOut(inst, D, CH.ver), plots = out.plots || defOf(inst).plots || [], pn = CH.panes.find((p) => p.id === inst.id);
     if (inst.t === 'pine') { const nm = row.querySelector('.nm'), tt = indTitle(inst); if (nm.textContent !== tt) nm.textContent = tt; const er = row.querySelector('.dn'); if (!!er !== !!out.err) { buildLegend(); return; } }
     const ii = out.R && i >= out.R.nexec ? out.R.nexec - 1 : i; // a strategy waits for the forming bar to close
-    row.querySelector('.v').innerHTML = (out.vals || []).slice(0, 12).map((a, k) => { const pl = plots[k] || {}; return pl.hide ? '' : `<span style="color:${plotColor(inst, pl, k, ii)}">${pn ? fmtN(a[ii], pn) : fmtP(a[ii], dec)}</span>`; }).join(' ');
+    if (out.leg) { row.querySelector('.v').innerHTML = out.leg(ii); continue; }
+    row.querySelector('.v').innerHTML = (out.vals || []).slice(0, 12).map((a, k) => { const pl = plots[k] || {}; return pl.hide ? '' : `<span style="color:${plotColor(inst, pl, k, ii)}">${pn ? paneFmt(pn, a[ii]) : fmtP(a[ii], dec)}</span>`; }).join(' ');
   }
   if (state.side === 'data') updDataWindow();
 }
@@ -6319,14 +7860,14 @@ function indDialog() {
   const render = () => {
     const q = inp.value.trim().toLowerCase();
     let h = '';
-    for (const cat of ['Trend', 'Momentum', 'Volatility', 'Volume', 'Statistics']) {
+    for (const cat of ['Trend', 'Momentum', 'Volatility', 'Volume', 'Statistics', 'Profiles', 'Derivatives']) {
       const items = Object.entries(IND).filter(([, x]) => x.cat === cat && (!q || x.n.toLowerCase().includes(q) || x.sh.toLowerCase().includes(q)));
       if (items.length) h += `<div class="cat">${cat}</div>` + items.map(([k, x]) => `<button class="li" data-t="${k}"><span class="s1" style="min-width:64px">${esc(x.sh)}</span><span class="s2">${esc(x.n)}</span><span class="s3">${x.ov ? 'on price' : 'own pane'}</span></button>`).join('');
     }
     const mine = state.pineLib.filter((x) => !q || x.n.toLowerCase().includes(q)), ex = Object.keys(PINE_EX).filter((n) => !q || n.toLowerCase().includes(q));
     if (mine.length) h += `<div class="cat">Your Pine scripts</div>` + mine.map((x) => `<button class="li" data-pl="${esc(x.n)}"><span class="s1" style="min-width:64px">Pine</span><span class="s2">${esc(x.n)}</span><span class="s3">${esc(x.kind || pineKindOf(x.code))}</span></button>`).join('');
     if (ex.length) h += `<div class="cat">Pine Script examples</div>` + ex.map((n) => `<button class="li" data-px="${esc(n)}"><span class="s1" style="min-width:64px">Pine</span><span class="s2">${esc(n)}</span><span class="s3">${pineKindOf(PINE_EX[n])}</span></button>`).join('');
-    if (!q || 'pine script editor custom own'.includes(q)) h += `<div class="cat">Your own</div><button class="li" data-t="__script"><span class="s1" style="min-width:64px">${svg('code')}</span><span class="s2">Write or paste a Pine Script in the Pine Editor</span></button>`;
+    if (!PANE && (!q || 'pine script editor custom own'.includes(q))) h += `<div class="cat">Your own</div><button class="li" data-t="__script"><span class="s1" style="min-width:64px">${svg('code')}</span><span class="s2">Write or paste a Pine Script in the Pine Editor</span></button>`;
     list.innerHTML = h || '<div class="empty">Nothing matches.</div>';
   };
   inp.oninput = render; render();
@@ -6339,9 +7880,11 @@ function indDialog() {
     }
     const b = e.target.closest('[data-t]'); if (!b) return;
     if (b.dataset.t === '__script') { closeDlg(); state.bp = true; state.bpTab = 'pine'; state.side = isPhone() ? null : state.side; renderSide(); renderBP(); return; }
-    pushHist(); state.inds.push(newInd(b.dataset.t)); buildLegend(); draw(); saveSoon();
-    toast(IND[b.dataset.t].n + ' added');
-    if (isPhone()) closeDlg();
+    const ni = newInd(b.dataset.t), dd = IND[b.dataset.t];
+    pushHist(); state.inds.push(ni); buildLegend(); draw(); saveSoon();
+    toast(dd.n + ' added');
+    if (isPhone() || dd.onAdd) closeDlg();
+    if (dd.onAdd) dd.onAdd(ni);
   };
   if (!isPhone()) setTimeout(() => inp.focus(), 30);
 }
@@ -6353,6 +7896,7 @@ function toHex(c) {
 }
 function indSettings(inst) {
   const d0 = defOf(inst);
+  if (d0.ext) { extSettings(inst); return; }
   const colorName = (k) => { const j = d0.plots.findIndex((p, jj) => (p.c !== undefined ? p.c : jj) === k); if (j >= 0) return d0.plots[j].n; const h = d0.plots.find((p) => p.c2 === k); return h ? h.n + ' (below zero)' : 'Colour ' + (k + 1); };
   const fields = d0.in.map(([k, l, v, mn, mx]) => (typeof v === 'string'
     ? `<div class="fld"><label for="f_${k}">${esc(l)}</label><select class="inp" id="f_${k}">${SRC.map((s) => `<option ${s === inst.p[k] ? 'selected' : ''}>${s}</option>`).join('')}</select></div>`
@@ -6815,7 +8359,7 @@ function updLiveBadge() {
 // ----- watchlist prices -----
 const TK = { fut: null, spot: null, keys: { fut: '', spot: '' }, t: 0, open: { fut: 0, spot: 0 }, last: { fut: 0, spot: 0 } };
 function connectTickers(force) {
-  if (FEED !== 'live') return;
+  if (FEED !== 'live' || PANE) return;
   if (force) for (const m of ['fut', 'spot']) TK.keys[m] = '';
   const ids = new Set(state.watch.concat(state.sym));
   for (const m of ['fut', 'spot']) {
@@ -7434,6 +8978,7 @@ document.addEventListener('keydown', (e) => {
     if (!dlgEl.classList.contains('hide')) { closeDlg(); return; }
     closeMenu();
     if (rp.pick) { exitReplay(); return; }
+    if (vpPick.inst) { vpPick.inst = null; hint(null); draw(); return; }
     if (Draw.draft || Draw.waiting || Draw.tool !== 'cross') { setTool('cross'); return; }
     Draw.select(null);
     return;
@@ -7502,6 +9047,7 @@ async function boot(saved) {
   draw();
   if (sym.live) loadLive(sym, false); else if (!live) showOffline();
   new ResizeObserver(() => { resizeCanvas(); placeLegends(); if ($('#eqCv')) drawEquity(); }).observe(wrap);
+  layInit();
   addEventListener('resize', onResizeLayout);
   const onTheme = () => { readColors(); draw(); if ($('#eqCv')) drawEquity(); };
   const mq = matchMedia('(prefers-color-scheme: dark)');
@@ -7509,7 +9055,7 @@ async function boot(saved) {
   new MutationObserver(onTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => draw());
   setInterval(liveTick, 1000);
-  const cl = window.claude;
+  const cl = PANE ? null : window.claude;
   if (cl && cl.hot && cl.hot.snapshot) cl.hot.snapshot(() => JSON.parse(serial()));
   if (cl && cl.use) {
     cl.use('downloads').then((d) => { DL = d; }).catch(() => {});
